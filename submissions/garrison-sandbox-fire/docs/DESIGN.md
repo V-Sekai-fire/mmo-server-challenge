@@ -1,4 +1,3 @@
-
 ## The fortress and the Port — a war-chronicle, a Countess holds the frontier
 
 One shared 10,000 x 10,000 world, no shards, 20 ticks/s. You are a Countess (or a
@@ -8,6 +7,7 @@ exact seeded hotspot. Everything below is original (no shared character names, n
 shared plot beats).
 
 ### The two places
+
 - **The fortress = home.** Fixed. Never jumps. (zone, 'home', circle_id) -> cell.
   The anchor; the hearth; where the Circle rests.
 - **The Port = expansion.** Buildable, outward from the home. Forging a Port at a
@@ -19,6 +19,7 @@ shared plot beats).
   each advance the Remnant probes the garrison along the route.
 
 ### The 6 primitives (RISC-V style: minimal, orthogonal, derive the rest)
+
 1. MOVE <seq> <dx> <dy> — march 5 units/tick, terrain-slide. Frozen.
 2. USE <seq> — roll the published odds at the cell. Frozen (re-themed by role +
    ability): forges a Port, musters a folk, stokes the Port, cleanses, shapes,
@@ -35,38 +36,44 @@ That is the whole war. No separate "fly", no separate "ride", no separate "fly
 with a dragon". Everything composes from these 6 frames.
 
 ### Marching is derived (not a primitive)
+
 There is no RIDE op. A Countess's cell = the cell of the dragon she owns and is
 aboard. The server computes it; the client renders it. Flying is "own a dragon and
-be at its cell." The 3D *feel* (banking, climb, tilt) is client-side (animation
+be at its cell." The 3D _feel_ (banking, climb, tilt) is client-side (animation
 math); the server's authority is the dragon's 2D+stratum cell. No dragon, no
 flight; a dragon (level 2) is required for the long arcs.
 
 ### The 4 strata (frozen-core LAYER)
+
 0 Shore (trade road / town square), 1 Hollow (cellar / mine), 2 Canopy (roof /
 watchtowers), 3 Vault (deep vault).
 
 ### Roles (5, chosen at the fortress, stored in FDB)
+
 - Logistics (muster more folk)
 - Command (wider rally)
 - Fighting (stronger cleanse)
 - Magic (grant more ground)
 - Building (cheaper SCULPT)
-Roles re-theme the USE outcomes and change the character-codec body. Frozen-core
-movement/visibility/odds unchanged.
+  Roles re-theme the USE outcomes and change the character-codec body. Frozen-core
+  movement/visibility/odds unchanged.
 
 ### Permanent ability (each Countess, randomized per role, always helps)
+
 Each Countess gets a permanent ability (grace) at the fortress, randomized from a
 role-filtered pool (always helps the role), stored in FDB, baked into her USE
 re-weighting and her character-codec body (a lottie sigil badge). Deterministic
 from (player_id, fortress_id, seed).
-- Logistics: *Haul* (more Resource), *Lard* (a Muster grants an extra folk).
-- Command: *Drum* (wider rally), *Standard* (folk rally one cell earlier).
-- Fighting: *Edge* (a Cleansing opens two cells), *Vigor* (folk recover faster).
-- Magic: *Shape* (a SCULPT grants a stratum free), *Veil* (Remnant advances
+
+- Logistics: _Haul_ (more Resource), _Lard_ (a Muster grants an extra folk).
+- Command: _Drum_ (wider rally), _Standard_ (folk rally one cell earlier).
+- Fighting: _Edge_ (a Cleansing opens two cells), _Vigor_ (folk recover faster).
+- Magic: _Shape_ (a SCULPT grants a stratum free), _Veil_ (Remnant advances
   slower).
-- Building: *Mason* (cheaper SCULPT), *Grain* (SCULPT raises a neighbour cell).
+- Building: _Mason_ (cheaper SCULPT), _Grain_ (SCULPT raises a neighbour cell).
 
 ### The Remnant (visible, unplayable, same 6 primitives)
+
 The Remnant is the demon lord's scattered army, and its head is another Countess
 (rival AI). She is visible (her avatar + folk rendered from the same codec) but
 unplayable (server-side AI, never a player role). She runs the SAME 6 primitives
@@ -77,6 +84,7 @@ and presses the Port there (USE cleanse). She does not control the home; she
 presses the expansion.
 
 ### The loop
+
 1. **Seize the fortress** (home) at the trade-road junction — fixed home row.
 2. **Forge the Port** (an expansion) at a chosen advance cell (SCULPT + USE).
 3. **Pick your office** at the home (role + permanent ability).
@@ -89,12 +97,14 @@ presses the expansion.
 8. **Hold the war**: more Ports, more POI held, more folk, faster dragons.
 
 ### Points of interest (POI) — things to defend
+
 POI are fixed, server-generated cells (Shrine, Forge, Mill, Well, Tower) with a
 fixed benefit, scattered across the zone, determined from (zone, seed) — not
 player input, no cherry-pick. A POI is a thing to defend: while the Circle holds
 the POI cell (rallying folk to cleanse and hold it), the Circle gains the POI
 benefit passively. If the Remnant presses the POI the Circle neglects, the
 benefit lapses.
+
 - **Shrine** — +1 free Muster every N ticks while held.
 - **Forge** — +1 Resource per held tick (feeds the Port).
 - **Mill** — +1 TRAIN level every N ticks (folk grow stronger).
@@ -102,6 +112,7 @@ benefit lapses.
 - **Tower** — Remnant advance range slower within a radius.
 
 ### Why original
+
 No shared character names or beats from the source novel. A Countess seizes the
 fortress and holds the frontier against the Remnant. Fortress = home (fixed), Port
 = expansion (buildable), seeded jumps = Remnant advance route, POI = things to
@@ -111,6 +122,7 @@ advances the expansion). The frozen-core framework is untouched; only the theme,
 role+ability re-weighting, and the extensions change.
 
 ### Gate
+
 Passes tide-bot --mode check (frozen core, 13,000+ players). The home (fortress)
 is fixed; the Remnant advances the seeded jump route; the Port is an expansion;
 POI are things to defend; riding is derived (own a dragon = march at its cell);
