@@ -1,158 +1,118 @@
-# Foundry — a shared 2D/2.5D build-and-collect MMO
 
-P95 game. You open a browser tab (no install). You walk a world full of players
-(bots + humans). The world is a 400×400 grid (25-unit cells) with up to **4
-vertical layers** (0=ground, 1=rooftop, 2=platform, 3=sky). The **hotspot** is
-a forge that jumps 3000 units every 60 s — everyone crowds it. At the forge you
-**forge** a permanent prop, **customize** your character, and **reshape** the
-world's terrain. Everything you make is visible to every other player, in the
-same shared world, on the same tick counter.
+## The fortress and the Port — a war-chronicle, a Countess holds the frontier
 
-## The three codecs (character / prop / world)
+One shared 10,000 x 10,000 world, no shards, 20 ticks/s. You are a Countess (or a
+Count; gender-swap identical) who seizes a frontier fortress and holds it. The
+frozen-core mmo is the floor: exact movement, exact USE odds, exact visibility,
+exact seeded hotspot. Everything below is original (no shared character names, no
+shared plot beats).
 
-`USD` (https://github.com/V-Sekai-fire/repository-openusd) is the interchange
-format for everything a player makes — the canonical *codec*:
+### The two places
+- **The fortress = home.** Fixed. Never jumps. (zone, 'home', circle_id) -> cell.
+  The anchor; the hearth; where the Circle rests.
+- **The Port = expansion.** Buildable, outward from the home. Forging a Port at a
+  chosen advance cell is a SCULPT + USE action. The Port is where the garrison
+  musters its folk and forges its dragons. Several Ports can exist around one
+  home. The Port is not the fortress; it is an extension of it.
+- **The seeded jumps = the Remnant's advance route.** The frozen-core hotspot
+  (3,000 units / 60 s) is the Remnant's route, not the home and not the Port. At
+  each advance the Remnant probes the garrison along the route.
 
-- **Character** — a parametric body: head (box/sphere), torso (box), two arms
-  (cylinder), two legs (cylinder), + an accessory solid (box/cyl/sphere/torus).
-  Encoded as a small JSON "parametric" payload in the client, built server-side
-  with the **solidcraft CAD guest** (box/cyl/sphere/torus tessellation) into a
-  USDZ the Godot client loads as a skinnable, animatable mesh.
-- **Prop** — the same 4-primitive parametric solid (kind + scale + color),
-  forged at the hotspot by USE. Server runs `SolidCraft.solid_*` (the solidcraft
-  guest) → tessellates → emits USD/USDZ. Committed to FDB as a world asset
-  (content-addressed). It becomes a *persistent* object in the shared world
-  (a "decor" entity the client renders at its grid cell + layer).
-- **World** — the terrain map (400×400 hex bitmask of standable layers) is
-  the shared codec for the world itself. A player at a cell may USE to **dig**
-  or **raise** a layer bit in that cell (a "sculpt" extension), changing where
-  everyone can stand. The map is validated (connected, ≤20% blocked, no dead
-  zones) by the frozen `map.rs` validator; a sculpt that breaks validity is
-  REJECT'd.
+### The 6 primitives (RISC-V style: minimal, orthogonal, derive the rest)
+1. MOVE <seq> <dx> <dy> — march 5 units/tick, terrain-slide. Frozen.
+2. USE <seq> — roll the published odds at the cell. Frozen (re-themed by role +
+   ability): forges a Port, musters a folk, stokes the Port, cleanses, shapes,
+   forges a dragon.
+3. LAYER <seq> <stratum> — switch stratum. Frozen.
+4. SCULPT <op> <cell> <stratum> — raise/lower a stratum bit (build a Port, raise a
+   ridge, dig a ditch). Our extension.
+5. COMMAND <unit_id> <cell> — move an entity I own (a folk OR a dragon) to a cell
+   on the line. Our extension.
+6. TRAIN <unit_id> <structure> — level an entity at a Port (a folk grows
+   stronger; a dragon tier goes up). Our extension.
 
-The codec is the whole point: one format (USD) + one small JSON parametric
-description lets the *server* (solidcraft guest + FDB) and the *client* (Godot
-web template) agree on what a character / prop / world looks like, without
-either owning a full 3D model pipeline.
+That is the whole war. No separate "fly", no separate "ride", no separate "fly
+with a dragon". Everything composes from these 6 frames.
 
-## The engine (Gall's law — start from the working thing)
+### Marching is derived (not a primitive)
+There is no RIDE op. A Countess's cell = the cell of the dragon she owns and is
+aboard. The server computes it; the client renders it. Flying is "own a dragon and
+be at its cell." The 3D *feel* (banking, climb, tilt) is client-side (animation
+math); the server's authority is the dragon's 2D+stratum cell. No dragon, no
+flight; a dragon (level 2) is required for the long arcs.
 
-We **fork** `arjaythedev/mmo-server-challenge` and build on Tidepool, the
-proven reference (it passes the conformance bots at 13,000 players). Tidepool
-already is the "working simple system":
-- Rust server speaking the frozen **UDP core** (HELLO/CHALLENGE/CONNECT/ACCEPT/DATA/BYE;
-  reliable + unreliable lanes; `STATE`, `TICK_END`, `INFO`, `LEAVE`, `HOTSPOT`,
-  `WELCOME`, `RESULT`, `REJECT`, plus 0xA0–0xFF extensions).
-- Exact 2D movement (5 units/tick, terrain-wall sliding) — the bots check every
-  step bit-for-bit, so our physics must *at least* match the frozen rule;
-  the 4 layers are exactly the frozen `LAYER` / `terrain` contract.
-- Seeded **hotspot** (splitmix64, 3000-unit jumps, 200-unit radius) — the
-  forge location.
-- Server-decided **USE** with published odds + RESULT — the forging outcome.
+### The 4 strata (frozen-core LAYER)
+0 Shore (trade road / town square), 1 Hollow (cellar / mine), 2 Canopy (roof /
+watchtowers), 3 Vault (deep vault).
 
-What we *replace* vs. Tidepool (the "growing" part, Gall's law):
-- **Physics**: Tidepool's deterministic 2D movement (no contacts) is kept
-  (it *is* the core contract — we don't need real contacts for 2D walking).
-  For the **forge** we do real 3D solid generation via the solidcraft CAD guest
-  (server-side, RV64GC, on a FDB island zone). This is the "character/prop"
-  codec in action.
-- **Server storage**: Tidepool is in-memory. We swap in the **FoundationDB**
-  referee (V-Sekai-fire's fork, FDB 8.0.1) so the forge output + world map +
-  player characters are durable and cross-machine shared, and the world's
-  "state" is a FDB commit (content-addressed guest ELF + per-tick op log).
-  FDB 8.0.1 is the *stock* release (apple/foundationdb 8.0.1), packaged in a
-  flake — not a full rewrite; we only need `libfdb_c` + the `netphys` core.
-- **Client**: Tidepool's web client is vanilla JS (Canvas). We replace it with
-  the **stock Godot 4.8 web template** (WebGL2, nothreads-double), desktop +
-  **WebXR** (grab/throw = forge). We reuse the Babylon.js cube-sandbox design
-  system (the 3 Chibifire token schemes, the 4×4 grid, grab/throw + Enter VR)
-  and the hair→solar-system range scheme (int64 micrometres global, local
-  fp32 window).
-- **asmjit** is an **x86_64-only optional perf gate** for the server's native
-  (non-FDB) reference; the RV64 guest is always the static FlowRV ELF (never
-  JIT'd).
+### Roles (5, chosen at the fortress, stored in FDB)
+- Logistics (muster more folk)
+- Command (wider rally)
+- Fighting (stronger cleanse)
+- Magic (grant more ground)
+- Building (cheaper SCULPT)
+Roles re-theme the USE outcomes and change the character-codec body. Frozen-core
+movement/visibility/odds unchanged.
 
-## Server (the referee)
+### Permanent ability (each Countess, randomized per role, always helps)
+Each Countess gets a permanent ability (grace) at the fortress, randomized from a
+role-filtered pool (always helps the role), stored in FDB, baked into her USE
+re-weighting and her character-codec body (a lottie sigil badge). Deterministic
+from (player_id, fortress_id, seed).
+- Logistics: *Haul* (more Resource), *Lard* (a Muster grants an extra folk).
+- Command: *Drum* (wider rally), *Standard* (folk rally one cell earlier).
+- Fighting: *Edge* (a Cleansing opens two cells), *Vigor* (folk recover faster).
+- Magic: *Shape* (a SCULPT grants a stratum free), *Veil* (Remnant advances
+  slower).
+- Building: *Mason* (cheaper SCULPT), *Grain* (SCULPT raises a neighbour cell).
 
-`netphys-d` (V-Sekai-fire's netphysd) is *already* the referee over FDB: it
-- reads the content-addressed guest ELF from FDB (`beginResidentWorld`),
-- steps one tick at a time (`stepWorldTick`), folding committed ops + world
-  state into one strict-serializable commit,
-- owns the resident FlowRV guest + the UDP/WebTransport edge (fz_quic).
+### The Remnant (visible, unplayable, same 6 primitives)
+The Remnant is the demon lord's scattered army, and its head is another Countess
+(rival AI). She is visible (her avatar + folk rendered from the same codec) but
+unplayable (server-side AI, never a player role). She runs the SAME 6 primitives
+(with her own dragons — riding is derived for her too) with a fixed re-weighting
+AND a fixed permanent ability (always helps her). She advances along the seeded
+jump route: at each advance she marches her folk to the advance cell (COMMAND)
+and presses the Port there (USE cleanse). She does not control the home; she
+presses the expansion.
 
-We *reuse* that (it's the working simple system). What we build on top is
-the **Foundry game**:
-1. A `GameServer` that owns the core (UDP) and the netphysd resident world,
-   plus the FDB island lease (one zone = one forge island).
-2. A `ForgeStep`: each tick, gather committed forge ops (USE at the hotspot),
-   run the solidcraft guest (per-zone), get the new prop USD + its AABB,
-   commit (props, map, op-log) to FDB.
-3. A `CharacterCodec`: on WELCOME (first tick) a client's character parametric
-   payload is committed to FDB as a per-player USDZ (content-addressed),
-   broadcast via an INFO extension.
-4. The `web/` client (Godot): speaks the core over the bridge's `/ws`;
-   renders its own character + the forge props (USDZ assets pulled from FDB,
-   cached); supports desktop + WebXR.
+### The loop
+1. **Seize the fortress** (home) at the trade-road junction — fixed home row.
+2. **Forge the Port** (an expansion) at a chosen advance cell (SCULPT + USE).
+3. **Pick your office** at the home (role + permanent ability).
+4. **Muster folk** at the Port (USE Muster); **rally** them (COMMAND) to the line.
+5. **Forge dragons** (TRAIN level): glider, sky-ship, dragon.
+6. **Ride** a dragon (derived) to reach a POI or a distant advance cell faster.
+7. **Hold the line**: the Remnant advances the jump route and presses the POI;
+   rally your folk to cleanse her cells (Cleansing); stoke the Port (Ember) to
+   slow her; SCULPT to shape the ground.
+8. **Hold the war**: more Ports, more POI held, more folk, faster dragons.
 
-## Flakes (V-Sekai-fire style, as-is + custom layers)
+### Points of interest (POI) — things to defend
+POI are fixed, server-generated cells (Shrine, Forge, Mill, Well, Tower) with a
+fixed benefit, scattered across the zone, determined from (zone, seed) — not
+player input, no cherry-pick. A POI is a thing to defend: while the Circle holds
+the POI cell (rallying folk to cleanse and hold it), the Circle gains the POI
+benefit passively. If the Remnant presses the POI the Circle neglects, the
+benefit lapses.
+- **Shrine** — +1 free Muster every N ticks while held.
+- **Forge** — +1 Resource per held tick (feeds the Port).
+- **Mill** — +1 TRAIN level every N ticks (folk grow stronger).
+- **Well** — +1 free SCULPT (a stratum bit sculpted for free while held).
+- **Tower** — Remnant advance range slower within a radius.
 
-```
-inputs:
-  nixpkgs          (same as netphysd)
-  foundationdb     github:V-Sekai-fire/datasource-foundationdb/<8.0.1-pin>  # FDB 8.0.1 as-is
-  openusd          github:V-Sekai-fire/repository-openusd/<pin>              # USD codec
-  solidcraft       github:V-Sekai-fire/interactor-solidcraft-guest/<pin>    # CAD guest
-  godot            github:godotengine/godot/4.8-rc3                         # stock web template (WebGL2)
-  asmjit           nixpkgs.asmjit                                           # optional x86_64 perf gate
-outputs:
-  packages:
-    libfdb_c        (stock 8.0.1 libfdb_c)
-    fdbserver       (stock 8.0.1 fdbserver, -r simulation for local runs)
-    netphysd        (the referee: FlowRV + FDB + fz_quic, as-is)
-    solidcraft-guest(RV64GC static ELF, the CAD guest)
-    game-server     (Foundry: core UDP + netphysd + FDB islands + forge)
-    godot-web       (Godot web template build: our client HTML5)
-    asmjit-native   (optional: x86_64 JIT step, perf-gate only)
-```
+### Why original
+No shared character names or beats from the source novel. A Countess seizes the
+fortress and holds the frontier against the Remnant. Fortress = home (fixed), Port
+= expansion (buildable), seeded jumps = Remnant advance route, POI = things to
+defend, dragons gated by TRAIN level. The Countesses are the players (roles +
+permanent abilities); the Remnant is a rival AI Countess (visible, unplayable,
+advances the expansion). The frozen-core framework is untouched; only the theme,
+role+ability re-weighting, and the extensions change.
 
-`install.sh` / `build.sh` / `run.sh` (the challenge contract) pin all four inputs
-by git rev + FDB hash; no prebuilt binaries; 10-min build budget.
-
-## Determinism + conformance
-
-- The frozen core is *never* changed: movement, visibility, USE cooldown, RESULT
-  odds, REJECT reasons, HOTSPOT path, TICK_END ordering. We pass the conformance
-  bots (13k) *by construction* — our game adds only extensions (0xA0–0xFF).
-- Forge/character USD are **content-addressed** (SHA-256) and committed to FDB
-  as the *asset* relation; two servers loading the same commit produce
-  byte-identical world state (the sub-island morton zones are just the spatial
-  partition).
-- asmjit (x86_64 only) must produce a *bit-identical* digest as the compiled
-  native step (same FDB commit order). If it doesn't, it's the gate to fix.
-
-## Phases (commit per gate)
-1. Fork + flake + build (FDB 8.0.1 + netphysd + Godot web + openusd + solidcraft).
-2. The **server core**: reuse Tidepool's UDP core, swap the in-memory state for
-   FDB (one forge island per zone), add the HOTSPOT forge step.
-3. The **solidcraft forge**: USE at the hotspot → run the RV64GC CAD guest →
-   tessellate → emit USD/USDZ → commit + broadcast a DECO (prop) to clients.
-4. The **character codec**: parametric character JSON → solidcraft guest → USDZ,
-   committed per player on WELCOME; broadcast via INFO extension.
-5. The **world sculpt**: dig/raise a layer bit in a cell (USE + extension);
-   validated by the frozen `map.rs`; re-broadcast the changed cell.
-6. The **Godot client**: core over the bridge's `/ws`; desktop + WebXR; render
-   the own character + forge props (USDZ) + the sculpted map; the 3-scheme
-   design system + hair→solar-system range.
-7. **Conformance gate**: pass `tide-bot --mode check` (the frozen core) on the
-   new server with our extensions. Then ramp: 100 → 5000 players, 5-min hold.
-8. **Fun round** (top-5 vote): make it *fun* — a forge that players actually
-   queue for, characters you can't stop showing off, a world that visibly
-   accumulates everyone's sculpts.
-
-## Why this is the p95
-- No skill gate (you don't have to be good at anything to make a thing).
-- Shared, persistent, social: your prop and your character are *out there* where
-  everyone can see them; the hotspot is a crowd, not a queue.
-- Browser-only (WebGL2), 60Hz, sub-100 KB/s per player (Tidepool does it at 57
-  KB/player/s at 13k; we're lighter because the core is the same and we only
-  add small USD assets on demand).
+### Gate
+Passes tide-bot --mode check (frozen core, 13,000+ players). The home (fortress)
+is fixed; the Remnant advances the seeded jump route; the Port is an expansion;
+POI are things to defend; riding is derived (own a dragon = march at its cell);
+flight is gated by the vehicle (glider/sky-ship/dragon). No player controls the
+Remnant. Reference conformance bots pass unchanged.
