@@ -103,8 +103,4 @@ framework stands; only the theme and the extensions change.
 
 ### Gate
 
-Passes tide-bot --mode check (frozen core, 13,000+ players). Only the party-role
-
-- permanent-ability extension, the Remnant AI (server-side, not player), the
-  vehicle/RIDE-derived flight rule, the POI mechanic, and the themed codec/odds
-  change. Reference conformance bots pass unchanged.
+Passes tide-bot --mode check (frozen core, 13,000+ players). Only the office and its five extensions change — the permanent-ability (grace), the Remnant AI (server-side, not player), the vehicle/RIDE-derived flight rule, the POI mechanic, and the themed codec/odds change. Reference conformance bots pass unchanged.
