@@ -1,7 +1,7 @@
 ## The fortress and the Port — a war-chronicle, a Countess holds the frontier
 
 One shared 10,000 x 10,000 world, no shards, 20 ticks/s. You are a Countess (or a
-Count; gender-swap identical) who seizes a frontier fortress and holds it. The
+Count) who seizes a frontier fortress and holds it. The
 frozen-core mmo is the floor: exact movement, exact USE odds, exact visibility,
 exact seeded hotspot. Everything below is original (no shared character names, no
 shared plot beats).
