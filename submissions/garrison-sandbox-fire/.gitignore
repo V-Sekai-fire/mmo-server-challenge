@@ -1,0 +1,8 @@
+# build
+target/
+docs/spike/6008-fdb-demo/.devenv/
+docs/spike/6007-asyncapi-31-contract/node_modules/
+# Rust/Cargo
+.rust-analyzer/
+# Nix
+flake-lock
