@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/hidama-flowrv.git
+	branch = main
+	commit = ffba6e8b149c7a696caa3f2fd64ee3c000aaae19
+	parent = b77e73097aa488582885313fb7fb3658e31905bc
+	method = merge
+	cmdver = 0.4.6
