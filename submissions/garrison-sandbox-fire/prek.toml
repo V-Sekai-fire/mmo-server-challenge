@@ -1,0 +1,14 @@
+#:schema https://www.schemastore.org/prek.json
+# Style gates: markdownlint-cli2 on the Markdown this repository writes, with .markdownlint-cli2.jsonc. GitHub
+# Actions runs them on every pull request and push to main (.github/workflows/static_checks.yml); `prek install`
+# runs the same set locally. See https://prek.j178.dev.
+
+# Vendored trees (the 6008 demo's hidama subrepos and copies, the 6007 contract) and build output.
+exclude = '^(docs/spike/(6008-fdb-demo|6007-asyncapi-31-contract)/|target/)'
+
+[[repos]]
+repo = "https://github.com/DavidAnson/markdownlint-cli2"
+rev = "v0.24.2"
+
+[[repos.hooks]]
+id = "markdownlint-cli2"
