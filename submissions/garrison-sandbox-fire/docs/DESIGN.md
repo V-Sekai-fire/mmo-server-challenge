@@ -123,8 +123,18 @@ role+ability re-weighting, and the extensions change.
 
 ### Gate
 
-Passes tide-bot --mode check (frozen core, 13,000+ players). The home (fortress)
-is fixed; the Remnant advances the seeded jump route; the Port is an expansion;
-POI are things to defend; riding is derived (own a dragon = march at its cell);
-flight is gated by the vehicle (glider/sky-ship/dragon). No player controls the
-Remnant. Reference conformance bots pass unchanged.
+Measured: the entry as it is today, which is Tidepool's server unchanged,
+passes `tide-bot --mode check` with `--terrain terrain.txt`: 25 of 25 core
+checks, 200 players for 120 s, `HOTSPOT_SEED=42`, tick jitter p99 2 ms
+(2026-12-11, a desk, not the official box). None of the Garrison design below
+is in the server yet, so that result says nothing about it.
+
+Not measured: a player count. `--mode check` runs 200 players; a count comes
+only from the official ramp and 5-minute hold on the c6in.2xlarge.
+
+Required when the design lands: with SCULPT, COMMAND, TRAIN, the Remnant and
+the POI in the server, the same check still passes 25 of 25, and the reference
+bots pass unchanged. The home (fortress) is fixed; the Remnant advances the
+seeded jump route; the Port is an expansion; POI are things to defend; riding
+is derived (own a dragon = march at its cell); flight is gated by the vehicle
+(glider/sky-ship/dragon). No player controls the Remnant.
