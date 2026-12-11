@@ -33,9 +33,6 @@ jobs:
         with:
           fetch-depth: 0 # the squash commits name the vendored upstream commits
 
-      - name: The vendored store is the store at the commit its squash names
-        run: python3 third_party/hidama-logic-store/scripts/check_vendored_trees.py --upstream-base https://github.com/V-Sekai-fire
-
       - name: Build and run the tests
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

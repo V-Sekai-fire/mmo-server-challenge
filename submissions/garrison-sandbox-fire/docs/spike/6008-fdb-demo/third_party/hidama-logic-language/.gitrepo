@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/V-Sekai-fire/hidama-logic-language.git
 	branch = main
-	commit = 7cd250ed99ffe7cd63019e2b131ed29a8bbb10b9
-	parent = 23134e949f9bab306f6b36716c54bcca7f52b1dc
+	commit = 87570e0c8da0e80723c6bc67543d3944a2f1341b
+	parent = ce4ba74c2c0a8dc9515f8fcc51d7dc216fb3d389
 	method = merge
-	cmdver = 0.4.6
+	cmdver = 0.4.9

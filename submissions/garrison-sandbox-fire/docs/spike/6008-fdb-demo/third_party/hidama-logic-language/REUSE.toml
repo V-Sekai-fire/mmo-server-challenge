@@ -20,3 +20,10 @@ path = [".clang-format", ".clang-tidy"]
 precedence = "closest"
 SPDX-FileCopyrightText = "Apple Inc. and the FoundationDB project authors"
 SPDX-License-Identifier = "Apache-2.0"
+
+# relations/ follows the Godot engine's C++ style; its .clang-format is Godot's.
+[[annotations]]
+path = "relations/.clang-format"
+precedence = "override"
+SPDX-FileCopyrightText = "Godot Engine contributors"
+SPDX-License-Identifier = "MIT"
