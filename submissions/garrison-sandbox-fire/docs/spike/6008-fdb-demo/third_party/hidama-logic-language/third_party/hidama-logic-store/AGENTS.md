@@ -39,4 +39,4 @@ All three workflow jobs run on pull requests to `main` and on pushes to `main`. 
 None.
 
 ### Vendored trees
-None. This repository is the tree that hidama-logic-language, hidama-island and hidama-netphysd vendor. `scripts/check_vendored_trees.py` is the check they run; it lives here so every consumer vendors one copy. A change here reaches a consumer only when the consumer's PR runs `git subtree merge --squash --prefix third_party/hidama-logic-store`.
+None. This repository is the tree that hidama-logic-language, hidama-island and hidama-netphysd vendor. `scripts/check_vendored_trees.py` is the check they run; it lives here so every consumer vendors one copy. A change here reaches a consumer only when the consumer's PR runs `git subrepo pull third_party/hidama-logic-store`. The check reads a subrepo's `.gitrepo` pin, and an older squash commit when there is no `.gitrepo`.

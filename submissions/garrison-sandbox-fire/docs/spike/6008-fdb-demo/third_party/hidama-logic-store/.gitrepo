@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/V-Sekai-fire/hidama-logic-store.git
 	branch = main
-	commit = 169a4c5baadcf468c745d62fa84a090b8d9e3369
-	parent = 369bc39bc44752caf5e9244a069432e952e80a1c
+	commit = 90f771b5d17c6837b87844ce4c70ca1068c3eef6
+	parent = 4e9117ae66c848ad84b6628117f2e9000d2c89a1
 	method = merge
-	cmdver = 0.4.6
+	cmdver = 0.4.9

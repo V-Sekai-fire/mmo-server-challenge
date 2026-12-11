@@ -15,18 +15,18 @@ namespace {
 struct NoIo : netphys::IIoDriver {
 	uint64_t clock = 0;
 	uint64_t now_us() override { return clock += 1000; }
-	void entropy_feed(const uint8_t *, size_t) override {}
-	void random_fill(uint8_t *p_r, size_t p_n) override {
+	void entropy_feed(const uint8_t*, size_t) override {}
+	void random_fill(uint8_t* p_r, size_t p_n) override {
 		for (size_t i = 0; i < p_n; i++) {
 			p_r[i] = 0;
 		}
 	}
-	size_t udp_poll(uint32_t *, uint16_t *, uint8_t *, size_t) override { return 0; }
-	void udp_send(uint32_t, uint16_t, const uint8_t *, size_t) override {}
+	size_t udp_poll(uint32_t*, uint16_t*, uint8_t*, size_t) override { return 0; }
+	void udp_send(uint32_t, uint16_t, const uint8_t*, size_t) override {}
 };
 constexpr double TICK_RATE = 64.0;
 } // namespace
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
 	long tick_limit = 0;
 	if (argc == 4 && !strcmp(argv[2], "--ticks")) {
 		tick_limit = atol(argv[3]);
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
 			continue;
 		}
 		const double times[2] = { tick / TICK_RATE,
-			tick == 0 ? std::numeric_limits<double>::quiet_NaN() : 1.0 / TICK_RATE };
+			                      tick == 0 ? std::numeric_limits<double>::quiet_NaN() : 1.0 / TICK_RATE };
 		// timeSinceLastTick is NaN on the first tick; timeSinceStart begins at zero.
 		tick++;
 		if (!machine.writeGuest(machine.tickInPtr, times, sizeof times)) {
@@ -70,11 +70,11 @@ int main(int argc, char **argv) {
 	fwrite(machine.capturedStdout.data(), 1, machine.capturedStdout.size(), stdout);
 	if (result != netphys::FlowRV::R_EXIT) {
 		fprintf(stderr,
-				"vkr_flowrv: no clean exit (pc %llx, unimplemented %llu, last %llx, ecalls %llu)\n",
-				(unsigned long long)machine.pc,
-				(unsigned long long)machine.unimpl,
-				(unsigned long long)machine.lastUnimpl,
-				(unsigned long long)machine.ecalls);
+		        "vkr_flowrv: no clean exit (pc %llx, unimplemented %llu, last %llx, ecalls %llu)\n",
+		        (unsigned long long)machine.pc,
+		        (unsigned long long)machine.unimpl,
+		        (unsigned long long)machine.lastUnimpl,
+		        (unsigned long long)machine.ecalls);
 		return 3;
 	}
 	return machine.exitCode;

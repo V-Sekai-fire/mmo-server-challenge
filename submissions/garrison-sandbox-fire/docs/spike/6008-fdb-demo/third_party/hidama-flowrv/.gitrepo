@@ -6,7 +6,7 @@
 [subrepo]
 	remote = https://github.com/V-Sekai-fire/hidama-flowrv.git
 	branch = main
-	commit = ffba6e8b149c7a696caa3f2fd64ee3c000aaae19
-	parent = b77e73097aa488582885313fb7fb3658e31905bc
+	commit = 4cceee2c4a7a20e95455684830fbeaebd408cca0
+	parent = 699272de9febdf4878d9ab77cfcf545ad972172e
 	method = merge
-	cmdver = 0.4.6
+	cmdver = 0.4.9

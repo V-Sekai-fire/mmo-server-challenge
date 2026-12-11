@@ -15,11 +15,12 @@ namespace {
 }
 inline bool has(const LocalVector<String> &p_v, const String &p_k) {
 	for (const String &p_x : p_v) {
-		if (p_x == p_k) return true;
+		if (p_x == p_k) {
+			return true;
+		}
 	}
 	return false;
 }
-
 
 // ---- tokens ----
 struct Tok {
@@ -823,9 +824,9 @@ struct Translator {
 					if (p->kids.size() != 1 || p->kids[0]->k != Node::ID) {
 						fail(p->line, p->col, "a parameter is one name");
 					}
-				if (has(ri.params, p->kids[0]->t)) {
-					fail(p->line, p->col, "parameter names in a relation must be distinct");
-				}
+					if (has(ri.params, p->kids[0]->t)) {
+						fail(p->line, p->col, "parameter names in a relation must be distinct");
+					}
 					ri.params.push_back(p->kids[0]->t);
 				}
 				if (rels.has(it[k + 1]->t)) {
@@ -902,9 +903,9 @@ struct Translator {
 						if (v->kids.size() != 1 || v->kids[0]->k != Node::ID) {
 							fail(v->line, v->col, "a query variable is one name");
 						}
-					if (has(qv, v->kids[0]->t)) {
-						fail(v->line, v->col, "query variable names in run must be distinct");
-					}
+						if (has(qv, v->kids[0]->t)) {
+							fail(v->line, v->col, "query variable names in run must be distinct");
+						}
 						qv.push_back(v->kids[0]->t);
 						scopes.back()[qv.back()] =
 								node_src(gb.node(gb.decl("match/fresh", term_decl("match/fresh", ""))));
@@ -929,9 +930,9 @@ struct Translator {
 						if (val->k != Node::NUM && !(val->k == Node::ID && (val->t == "true" || val->t == "false"))) {
 							fail(val->line, val->col, "a var starts as a number or boolean");
 						}
-					if (khr_vars.has(v[1]->t)) {
-						fail(gg->line, gg->col, "var " + v[1]->t + " is declared twice");
-					}
+						if (khr_vars.has(v[1]->t)) {
+							fail(gg->line, gg->col, "var " + v[1]->t + " is declared twice");
+						}
 						khr_vars[v[1]->t] = (int)gb.variables.size();
 						gb.variables.push_back("{\"type\":" + itos(t) + ",\"value\":[" + val->t + "]}");
 					} else {

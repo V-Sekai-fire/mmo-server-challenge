@@ -13,4 +13,5 @@ g++ $CXXRT -DVKR_NATIVE "$here/runtime/vkr_runtime.cpp" -o "$B/vkr_native"
 g++ $CXXRT -DVKR_NATIVE -DVKR_PLANT_NO_SWAP "$here/runtime/vkr_runtime.cpp" -o "$B/vkr_native_noswap"
 "${RVGCC%gcc}g++" $CXXRT -fno-threadsafe-statics -march=rv64gc -mabi=lp64d -fno-builtin -fno-pie -no-pie \
 	-static -nostdlib -ffp-contract=off -fno-stack-protector -o "$B/vkr_guest.elf" "$here/runtime/vkr_runtime.cpp" -lgcc
-g++ -std=c++20 -O2 -Wall -I"$FLOWRV" "$here/tools/vkr_flowrv.cpp" -o "$B/vkr_flowrv"
+# vkr_flowrv lives in hidama-flowrv (tools/), beside the include directory passed in.
+g++ -std=c++20 -O2 -Wall -I"$FLOWRV" "$FLOWRV/../tools/vkr_flowrv.cpp" -o "$B/vkr_flowrv"
