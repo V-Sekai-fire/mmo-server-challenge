@@ -1,0 +1,107 @@
+// Garrison's server: Tidepool's game as a FoundationDB layer on the challenge's
+// UDP ports (RFD66606-6003).
+//   HOTSPOT_SEED  u64 seed for the core hotspot path (default 1)
+//   --port N      first UDP port (default 7000; binds N..N+15)
+//   --terrain P   terrain map (default terrain.txt; `none` = the open map)
+//   --data DIR    data/core.json and data/game_data.json (default data)
+//   --cluster F   FDB cluster file (default: FDB's default cluster file)
+//   --threads N   tick cores (default: the cores this process may run on)
+//   --blocks K    blocks a tick (default 16): each a core's job and one FDB transaction
+//   --reach R     cells a player's tick may write (default 0, Tidepool); sets the colouring
+//   --plant-shared-row 1  planted lane: every block writes one row; FDB must refuse
+#include "world.hpp"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <sched.h>
+#include <sys/resource.h>
+#include <thread>
+
+static const char *arg(int argc, char **argv, const char *name, const char *def) {
+	for (int i = 1; i + 1 < argc; i++)
+		if (!strcmp(argv[i], name)) return argv[i + 1];
+	return def;
+}
+
+int main(int argc, char **argv) {
+	setvbuf(stderr, nullptr, _IOLBF, 0);
+	const char *seed_env = getenv("HOTSPOT_SEED");
+	uint64_t seed = seed_env ? strtoull(seed_env, nullptr, 10) : 1;
+	int port = atoi(arg(argc, argv, "--port", "7000"));
+	int nports = atoi(arg(argc, argv, "--ports", "16"));
+	std::string data = arg(argc, argv, "--data", "data");
+	std::string terrain = arg(argc, argv, "--terrain", "terrain.txt");
+	std::string cluster = arg(argc, argv, "--cluster", "");
+	rlimit r;
+	if (getrlimit(RLIMIT_NOFILE, &r) == 0 && r.rlim_cur < r.rlim_max) r.rlim_cur = r.rlim_max, setrlimit(RLIMIT_NOFILE, &r);
+	try {
+		load_core(data + "/core.json");
+		load_game(data + "/game_data.json");
+	} catch (std::exception &e) {
+		fprintf(stderr, "data: %s\n", e.what());
+		return 1;
+	}
+	TerrainMap map;
+	try {
+		map = terrain == "none" ? TerrainMap::open_map() : TerrainMap::load(terrain);
+	} catch (std::exception &e) {
+		fprintf(stderr, "terrain map: %s\n", e.what());
+		return 1;
+	}
+	FdbLayer fdb;
+	if (!fdb.open(cluster) || !fdb.reset()) {
+		fprintf(stderr, "fdb: cannot open and clear the tidepool subspace\n");
+		return 1;
+	}
+	Udp udp;
+	if (!udp.start("0.0.0.0", (uint16_t)port, nports)) return 1;
+	fprintf(stderr, "garrison server on udp %d-%d | hotspot seed %llu | terrain %s (%d layers, free %X, hotspot %X)\n", port,
+	        port + nports - 1, (unsigned long long)seed, terrain.c_str(), map.layers, map.free, map.hot);
+	int threads = atoi(arg(argc, argv, "--threads", "0"));
+	if (threads <= 0) { // the cores this process may run on (taskset, cgroups), not the machine's
+		cpu_set_t set;
+		threads = sched_getaffinity(0, sizeof set, &set) == 0 ? CPU_COUNT(&set) : (int)std::thread::hardware_concurrency();
+	}
+	int blocks = atoi(arg(argc, argv, "--blocks", "16"));
+	int reach = atoi(arg(argc, argv, "--reach", "0"));
+	bool plant = atoi(arg(argc, argv, "--plant-shared-row", "0")) != 0;
+	TickPool pool(threads);
+	fprintf(stderr, "tick: %d threads, %d blocks, reach %d cells%s\n", pool.threads(), blocks, reach,
+	        plant ? ", PLANTED shared row" : "");
+	World w(seed, std::move(map), udp, fdb, pool, blocks, reach, plant);
+	const int64_t TICK = 50'000'000;
+	int64_t next = Udp::now_ns(), last_report = next;
+	uint64_t ticks = 0, late = 0;
+	double worst = 0;
+	for (;;) {
+		udp.poll_until(next, w);
+		int64_t t0 = Udp::now_ns();
+		w.step();
+		double took = (double)(Udp::now_ns() - t0) / 1e6;
+		worst = std::max(worst, took);
+		ticks++;
+		next += TICK;
+		int64_t now = Udp::now_ns();
+		if (now > next) {
+			late++;
+			if (now - next > 1'000'000'000) next = now;
+		}
+		if (now - last_report >= 5'000'000'000LL) {
+			double secs = (double)(now - last_report) / 1e9, n = (double)std::max<uint64_t>(ticks, 1);
+			fprintf(stderr,
+			        "tick %u | online %zu | avg sim %.2fms fdb %.2fms fanout %.2fms | worst %.2fms | late %llu | out %.1f MB/s "
+			        "| fdb commits %llu failed %llu rows %llu colour-conflicts %llu | blocks %d colours %d | conns +%llu -%llu slow-kicks %llu tx-drops %llu\n",
+			        w.tick, w.online, w.sim_ms / n, w.fdb_ms / n, w.fan_ms / n, worst, (unsigned long long)late,
+			        (double)w.bytes / secs / 1e6, (unsigned long long)fdb.commits.load(), (unsigned long long)fdb.failures.load(),
+			        (unsigned long long)fdb.rows.load(), (unsigned long long)fdb.colour_conflicts.load(), w.blocks_used, w.colours,
+			        (unsigned long long)udp.stats.accepted.load(), (unsigned long long)udp.stats.closed.load(),
+			        (unsigned long long)udp.stats.slow_kicks.load(), (unsigned long long)udp.stats.tx_drops.load());
+			w.sim_ms = w.fdb_ms = w.fan_ms = 0;
+			w.bytes = 0;
+			ticks = late = 0;
+			worst = 0;
+			last_report = now;
+		}
+	}
+}

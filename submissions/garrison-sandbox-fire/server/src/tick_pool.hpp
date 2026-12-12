@@ -1,0 +1,79 @@
+// The tick's worker pool, after interactor-avbd-guest's block-coloured sweep
+// (guest/avbd_host.cpp): one generation counter and one arrival counter; every
+// core runs its share of the current job, then the caller goes on. Workers
+// spin a little, then sleep on the generation (a tick is 50 ms; they must not
+// burn the cores the network and FDB threads need between ticks).
+#pragma once
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <thread>
+#include <vector>
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
+class TickPool {
+  public:
+	explicit TickPool(int threads) : threads_(threads < 1 ? 1 : threads) {
+		for (int t = 1; t < threads_; t++) workers_.emplace_back([this, t] { work(t); });
+	}
+	~TickPool() {
+		stop_.store(true);
+		gen_.fetch_add(1);
+		gen_.notify_all();
+		for (auto &w : workers_) w.join();
+	}
+	int threads() const { return threads_; }
+	// fn(lo, hi, thread) over [0, n) split evenly over the cores (at most n
+	// shares); returns when every share is done. The split never changes an
+	// answer: each element is its own work.
+	void parallel_for(size_t n, const std::function<void(size_t, size_t, int)> &fn) {
+		if (n == 0) return;
+		size_t parts = std::min<size_t>((size_t)threads_, n);
+		if (parts <= 1) return fn(0, n, 0);
+		n_ = n;
+		parts_ = (int)parts;
+		fn_ = &fn;
+		arrived_.store(0, std::memory_order_relaxed);
+		gen_.fetch_add(1, std::memory_order_acq_rel);
+		gen_.notify_all();
+		share(0);
+		while (arrived_.load(std::memory_order_acquire) != (uint32_t)(threads_ - 1)) pause();
+	}
+
+  private:
+	int threads_;
+	std::vector<std::thread> workers_;
+	std::atomic<uint32_t> gen_{0}, arrived_{0};
+	std::atomic<bool> stop_{false};
+	size_t n_ = 0;
+	int parts_ = 1;
+	const std::function<void(size_t, size_t, int)> *fn_ = nullptr;
+	static void pause() {
+#if defined(__x86_64__)
+		_mm_pause();
+#endif
+	}
+	void share(int t) {
+		if (t >= parts_) return;
+		size_t lo = n_ * (size_t)t / (size_t)parts_, hi = n_ * (size_t)(t + 1) / (size_t)parts_;
+		if (lo < hi) (*fn_)(lo, hi, t);
+	}
+	void work(int t) {
+		uint32_t seen = 0;
+		for (;;) {
+			uint32_t now;
+			for (int spin = 0; (now = gen_.load(std::memory_order_acquire)) == seen; spin++) {
+				if (stop_.load(std::memory_order_relaxed)) return;
+				if (spin < 4096) pause();
+				else gen_.wait(seen, std::memory_order_acquire);
+			}
+			seen = now;
+			if (stop_.load(std::memory_order_relaxed)) return;
+			share(t);
+			arrived_.fetch_add(1, std::memory_order_acq_rel);
+		}
+	}
+};

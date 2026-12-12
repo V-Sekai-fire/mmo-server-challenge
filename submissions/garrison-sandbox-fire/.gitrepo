@@ -5,8 +5,8 @@
 ;
 [subrepo]
 	remote = https://github.com/V-Sekai-fire/garrison-sandbox-fire.git
-	branch = main
-	commit = de64c1922e02126ba049e8ad393c6caaeff167d5
-	parent = 2a1d0cfde20fd11e744278af812a72e456b0dd08
+	branch = server/fdb-layer-udp
+	commit = bec6d023b1802373c4815e09af1ed8fa47c252c0
+	parent = 33dd9aa6ba95407a9650616cd371f60bf0beca53
 	method = merge
 	cmdver = 0.4.9

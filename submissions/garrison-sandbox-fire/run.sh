@@ -1,18 +1,39 @@
 #!/usr/bin/env bash
-# Submission contract: runs as a normal user from inside the entry's folder.
-# Receives HOTSPOT_SEED (and optional PORT, default 7000). Must accept UDP
-# players on ports PORT..PORT+15 within 30 s. Runs in the foreground until killed.
-# Like build.sh, works from entry/ and when copied into a fork's submission folder.
+# Submission contract: runs as a normal user in the foreground. Receives
+# HOTSPOT_SEED and PORT (default 7000); binds UDP PORT..PORT+15.
+#
+# Starts this run's own FoundationDB (one fdbserver, memory engine, in a fresh
+# temporary directory: every run is a new world at tick 0), then the server,
+# which keeps the world's rows in it.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$HERE"
-while [ ! -f "$ROOT/crates/server/Cargo.toml" ]; do
-  [ "$ROOT" = / ] && { echo "run.sh: no crates/server/Cargo.toml in $HERE or above it" >&2; exit 1; }
-  ROOT="$(dirname "$ROOT")"
+set +u
+# shellcheck disable=SC1090
+source /opt/garrison/devshell.sh
+set -u
+PORT="${PORT:-7000}"
+FDB_PORT="${FDB_PORT:-4790}"
+D="$(mktemp -d /tmp/garrison-fdb.XXXXXX)"
+CF="$D/fdb.cluster"
+echo "garrison:run@127.0.0.1:$FDB_PORT" >"$CF"
+mkdir -p "$D/data" "$D/log"
+fdbserver -p "127.0.0.1:$FDB_PORT" -C "$CF" -d "$D/data" -L "$D/log" >"$D/fdbserver.out" 2>&1 &
+FDB_PID=$!
+SRV_PID=
+cleanup() {
+	[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null
+	kill "$FDB_PID" 2>/dev/null
+	wait 2>/dev/null
+	rm -rf "$D"
+}
+trap cleanup EXIT
+trap 'exit 143' INT TERM
+fdbcli -C "$CF" --exec "configure new single memory" --timeout 20 >/dev/null
+for _ in $(seq 1 40); do
+	fdbcli -C "$CF" --exec "status minimal" --timeout 5 2>/dev/null | grep -q "database is available" && break
+	sleep 0.5
 done
-# The terrain map: a submission ships it as terrain.txt next to run.sh, which is
-# also the file CI and official runs give the bots. Tidepool's lives in data/.
-MAP="$ROOT/data/tidepool_terrain.txt"
-[ -f "$HERE/terrain.txt" ] && MAP="$HERE/terrain.txt"
-cd "$ROOT"
-exec ./target/release/tide-server --port "${PORT:-7000}" --ports 16 --transport udp --terrain "$MAP"
+cd "$HERE"
+build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" &
+SRV_PID=$!
+wait "$SRV_PID"

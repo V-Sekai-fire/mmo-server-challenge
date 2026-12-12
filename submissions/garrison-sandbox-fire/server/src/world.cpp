@@ -1,0 +1,960 @@
+#include "world.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+
+constexpr uint32_t TICK_HZ = 20;
+constexpr float AOI = 150.0f, AOI_KEEP = 155.0f, NEAR = 50.0f, CELL = 25.0f;
+constexpr uint32_t FAR_EVERY = 4;
+constexpr size_t GRID = 400, STOCK_GRID = 100, DENSITY = 32, LEAVE_UDP_IDS = 300, BOBBERS_MAX = 200;
+constexpr double STOCK_CELL = 100.0;
+constexpr uint32_t NONE = UINT32_MAX;
+constexpr uint8_t FL_CHANGED = 1, FL_CHAT = 2, FL_DUE = 4;
+
+static double ms_since(std::chrono::steady_clock::time_point t) {
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+}
+
+static std::pair<size_t, size_t> cell_xy(float x, float y) {
+	return {std::min((size_t)(x / CELL), GRID - 1), std::min((size_t)(y / CELL), GRID - 1)};
+}
+
+static size_t stock_cell(float x, float y) {
+	size_t cx = std::min((size_t)((double)x / STOCK_CELL), STOCK_GRID - 1);
+	size_t cy = std::min((size_t)((double)y / STOCK_CELL), STOCK_GRID - 1);
+	return cy * STOCK_GRID + cx;
+}
+
+static uint64_t now_nanos() {
+	timespec t;
+	clock_gettime(CLOCK_REALTIME, &t);
+	return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+static std::string trim(const std::string &s) {
+	size_t a = 0, b = s.size();
+	while (a < b && std::isspace((unsigned char)s[a])) a++;
+	while (b > a && std::isspace((unsigned char)s[b - 1])) b--;
+	return s.substr(a, b - a);
+}
+
+static std::string clean_name(const std::string &name, uint32_t id) {
+	std::string n;
+	for (char c : trim(name))
+		if (std::isalnum((unsigned char)c) || c == ' ' || c == '_' || c == '-' || c == '.') n += c;
+	n = trim(n);
+	if (n.empty() || n.size() > game().world.name_max_bytes) return "angler" + std::to_string(id);
+	return n;
+}
+
+World::World(uint64_t seed, TerrainMap map, Udp &udp, FdbLayer &fdb, TickPool &pool, int blocks, int reach, bool plant)
+    : udp_(udp), fdb_(fdb), pool_(pool), blocks_(blocks < 1 ? 1 : blocks), reach_(reach), plant_(plant), scratch_((size_t)pool.threads()), map_(std::move(map)), rng_{seed ^ 0xA5A55A5ADEADBEEFull ^ now_nanos()},
+      start_(GRID * GRID + 1, 0), stock_(STOCK_GRID * STOCK_GRID, 1.0f), big_(seed, map_),
+      server_best_(game().species.size(), 0) {
+	for (auto &z : zone_frenzy_) z.next_start = 600 + rng_.below(1200);
+}
+
+// ---- players ----
+
+void World::add_player(Session *s, const std::string &name) {
+	size_t slot;
+	if (!free_.empty()) {
+		slot = free_.back();
+		free_.pop_back();
+	} else {
+		slot = alive_.size();
+		alive_.push_back(false);
+		ids_.push_back(0), xs_.push_back(0), ys_.push_back(0), states_.push_back(0), prev_states_.push_back(0);
+		bob_.push_back({0, 0}), next_event_.push_back(NONE), move_seq_.push_back(0), names_.emplace_back();
+		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({0, 0}), chat_idx_.push_back(NONE);
+		recs_.push_back({}), changed_.push_back(false), players_.emplace_back(), views_.emplace_back();
+		rows_.push_back({}), row_new_.push_back(false);
+	}
+	uint32_t id = next_id_++;
+	double x = 0, y = 0;
+	for (int i = 0; i < 64; i++) {
+		y = 200.0 + rng_.f64() * 9600.0;
+		x = coast::coast_x(y) - 10.0 - rng_.f64() * 60.0;
+		if (map_.allowed_at((float)x, (float)y, coast::LAYER_FOOT)) break;
+		if (map_.allowed_at((float)x - 25.0f, (float)y, coast::LAYER_FOOT)) {
+			x -= 25.0;
+			break;
+		}
+	}
+	alive_[slot] = true;
+	ids_[slot] = id;
+	xs_[slot] = (float)x, ys_[slot] = (float)y;
+	states_[slot] = prev_states_[slot] = pack_state(coast::VESSEL_FOOT, ACT_IDLE);
+	bob_[slot] = {0, 0};
+	next_event_[slot] = NONE;
+	move_seq_[slot] = 0;
+	names_[slot] = clean_name(name, id);
+	boat_lv_[slot] = 0;
+	layers_[slot] = coast::LAYER_FOOT;
+	dirs_[slot] = {0, 0};
+	chat_idx_[slot] = NONE;
+	row_new_[slot] = true;
+	View &v = views_[slot];
+	v.vis.clear(), v.out.clear(), v.events.clear(), v.unrel.clear();
+	Player p;
+	p.sess = s;
+	p.best_wh.assign(game().species.size(), 0);
+	players_[slot] = std::move(p);
+	conn_slot_[s->conn] = slot;
+	online++;
+	Buf &ev = views_[slot].events;
+	size_t a = begin(ev, op::S_WELCOME);
+	put(ev, id), put(ev, tick), put(ev, (float)x), put(ev, (float)y), put_str(ev, names_[slot]);
+	end(ev, a);
+	a = begin(ev, op::S_HOTSPOT);
+	put(ev, tick), put(ev, (float)big_.x), put(ev, (float)big_.y), put(ev, (float)core().radius);
+	end(ev, a);
+	send_wallet(slot, fish::W_UPDATE);
+	views_[slot].events.insert(views_[slot].events.end(), last_world_.begin(), last_world_.end());
+}
+
+void World::remove_player(size_t slot) {
+	if (players_[slot]) conn_slot_.erase(players_[slot]->sess->conn);
+	players_[slot].reset();
+	gone_.push_back(ids_[slot]);
+	alive_[slot] = false;
+	ids_[slot] = 0;
+	next_event_[slot] = NONE;
+	chat_idx_[slot] = NONE;
+	View &v = views_[slot];
+	v.vis.clear(), v.out.clear(), v.events.clear(), v.unrel.clear();
+	free_.push_back(slot);
+	online--;
+}
+
+void World::on_open(Session *s) { pending_[s->conn] = {s, tick}; }
+
+void World::on_close(Session *s) {
+	pending_.erase(s->conn);
+	auto it = conn_slot_.find(s->conn);
+	if (it != conn_slot_.end()) remove_player(it->second);
+}
+
+bool World::on_msg(Session *s, const CMsg &m) {
+	auto it = conn_slot_.find(s->conn);
+	if (it != conn_slot_.end()) {
+		handle(it->second, m);
+		return true;
+	}
+	auto pit = pending_.find(s->conn);
+	if (pit == pending_.end()) return true;
+	pending_.erase(pit);
+	if (m.kind == op::C_HELLO) {
+		add_player(s, m.text);
+		return true;
+	}
+	return false; // anything but HELLO first: drop
+}
+
+void World::sweep_pending() {
+	if (tick % TICK_HZ != 0) return;
+	for (auto it = pending_.begin(); it != pending_.end();) {
+		if (tick - it->second.second >= 5 * TICK_HZ) {
+			it->second.first->kill = true;
+			it = pending_.erase(it);
+		} else ++it;
+	}
+}
+
+void World::reject(size_t slot, uint8_t opc, uint8_t r) {
+	Buf &ev = views_[slot].events;
+	size_t a = begin(ev, op::S_REJECT);
+	ev.push_back(opc), ev.push_back(r);
+	end(ev, a);
+}
+
+template <class F> void World::fish_event(size_t slot, F f) {
+	Buf &ev = views_[slot].events;
+	size_t a = begin(ev, op::S_FISH);
+	f(ev);
+	end(ev, a);
+}
+
+template <class F> void World::send_wallet(size_t slot, uint8_t kind, F extra) {
+	const Player &p = *players_[slot];
+	const Game &g = game();
+	Buf &ev = views_[slot].events;
+	size_t a = begin(ev, op::S_WALLET);
+	put(ev, p.cents);
+	ev.push_back((uint8_t)p.cooler.size());
+	ev.push_back(g.boats[p.boat_level].cooler);
+	ev.push_back(p.boat_level);
+	ev.push_back(state_vessel(states_[slot]));
+	for (int i = 0; i < 3; i++) put<uint16_t>(ev, (uint16_t)p.boxes_bought[i]);
+	for (int i = 0; i < 3; i++) ev.push_back((uint8_t)std::min<uint32_t>(p.since_epic[i], 255));
+	for (int i = 0; i < 3; i++) ev.push_back((uint8_t)std::min<uint32_t>(p.since_leg[i], 255));
+	for (int i = 0; i < NUM_STATS; i++) put(ev, p.stats[i]);
+	put(ev, p.dex_mask);
+	if (p.has_box) {
+		ev.push_back(1), ev.push_back(p.box_tier);
+		for (auto &[s, r, b] : p.box_cards) ev.push_back(s), ev.push_back(r), put(ev, b);
+	} else ev.push_back(0);
+	ev.push_back(kind);
+	extra(ev);
+	end(ev, a);
+}
+
+void World::feed(uint8_t typ, size_t slot, uint16_t species, uint32_t wh, uint8_t band, uint8_t extra) {
+	Buf &b = bcast_;
+	size_t a = begin(b, op::S_FEED);
+	b.push_back(typ);
+	if (slot == SIZE_MAX) put<uint32_t>(b, 0), put_str(b, "");
+	else put(b, ids_[slot]), put_str(b, names_[slot]);
+	put(b, species), put(b, wh), b.push_back(band), b.push_back(extra);
+	end(b, a);
+}
+
+void World::set_activity(size_t slot, uint8_t act) { states_[slot] = pack_state(state_vessel(states_[slot]), act); }
+
+void World::escape(size_t slot, uint8_t reason) {
+	auto &c = players_[slot]->cast;
+	if (!c) return;
+	uint16_t sp = 0xFFFF;
+	uint8_t band = 0xFF;
+	if (c->phase >= ACT_BITING) sp = c->species, band = c->band;
+	clear_cast(slot);
+	fish_event(slot, [&](Buf &e) { e.push_back(fish::ESCAPED), e.push_back(reason), put(e, sp), e.push_back(band); });
+}
+
+void World::clear_cast(size_t slot) {
+	if (players_[slot]) players_[slot]->cast.reset();
+	next_event_[slot] = NONE;
+	bob_[slot] = {0, 0};
+	set_activity(slot, ACT_IDLE);
+}
+
+void World::handle(size_t slot, const CMsg &m) {
+	switch (m.kind) {
+	case op::C_HELLO: return reject(slot, op::C_HELLO, reason::BAD_STATE);
+	case op::C_MOVE: return on_move(slot, m.seq, m.x, m.y);
+	case op::C_USE: return on_use(slot, m.seq);
+	case op::C_LAYER: return on_layer(slot, m.u8);
+	case op::C_CAST: return on_cast(slot, m.x, m.y);
+	case op::C_HOOK: return on_hook(slot);
+	case op::C_FIGHT_END: return on_fight_end(slot, m.toggles);
+	case op::C_SELL: return on_sell(slot);
+	case op::C_BUY_BOAT: return on_buy_boat(slot, m.u8);
+	case op::C_OPEN_BOX: return on_open_box(slot, m.u8);
+	case op::C_PICK: return on_pick(slot, m.u8);
+	case op::C_CHAT: return on_chat(slot, m.text);
+	}
+}
+
+// ---- core: USE, LAYER, MOVE ----
+
+void World::on_use(size_t slot, uint32_t seq) {
+	const Core &c = core();
+	Player &p = *players_[slot];
+	if (p.last_use && tick - *p.last_use < c.cooldown_ticks) return reject(slot, op::C_USE, reason::TOO_SOON);
+	p.last_use = tick;
+	size_t i = c.roll(rng_.f64());
+	p.cents += c.outcomes[i].reward;
+	p.use_total += c.outcomes[i].reward;
+	Buf &ev = views_[slot].events;
+	size_t a = begin(ev, op::S_RESULT);
+	put(ev, seq), put(ev, (uint16_t)i), put(ev, p.use_total);
+	end(ev, a);
+	send_wallet(slot, fish::W_UPDATE);
+}
+
+void World::on_layer(size_t slot, uint8_t layer) {
+	if (!map_.allowed_at(xs_[slot], ys_[slot], layer)) return reject(slot, op::C_LAYER, reason::LAYER);
+	if (!map_.is_free(layer) && layer > coast::boat_layer(boat_lv_[slot])) return reject(slot, op::C_LAYER, reason::LAYER_LOCKED);
+	uint8_t old = layers_[slot];
+	if (layer == old) return;
+	layers_[slot] = layer;
+	if (players_[slot]->cast) escape(slot, fish::ESC_MOVED);
+	update_vessel(slot);
+	if (old != coast::LAYER_FOOT && layer == coast::LAYER_FOOT) {
+		if (auto s = sell_all(slot)) {
+			auto [n, total] = *s;
+			return send_wallet(slot, fish::W_SOLD, [&](Buf &e) { put(e, n), put(e, total); });
+		}
+	}
+	send_wallet(slot, fish::W_UPDATE);
+}
+
+void World::update_vessel(size_t slot) {
+	states_[slot] = pack_state(coast::vessel_of_layer(layers_[slot]), state_act(states_[slot]));
+}
+
+uint8_t World::fishing_level(size_t slot) const {
+	return layers_[slot] != coast::LAYER_FOOT ? layers_[slot] - coast::LAYER_SKIFF : 0;
+}
+
+void World::on_move(size_t slot, uint32_t seq, float dx, float dy) {
+	auto dir = unit_dir(dx, dy);
+	move_seq_[slot] = seq;
+	dirs_[slot] = dir;
+	Player &p = *players_[slot];
+	p.dir = dir;
+	if ((dir.first != 0 || dir.second != 0) && p.cast) escape(slot, fish::ESC_MOVED);
+}
+
+// ---- Tidepool: fishing ----
+
+void World::on_cast(size_t slot, float x, float y) {
+	const Game &g = game();
+	float px = xs_[slot], py = ys_[slot];
+	uint8_t level = fishing_level(slot);
+	const Player &p = *players_[slot];
+	int err = -1;
+	if (p.cast || p.dir.first != 0 || p.dir.second != 0) err = reason::BAD_STATE;
+	else if (p.cooler.size() >= g.boats[p.boat_level].cooler) err = reason::COOLER_FULL;
+	else if (std::sqrt((x - px) * (x - px) + (y - py) * (y - py)) > (float)g.world.cast_range) err = reason::OUT_OF_RANGE;
+	else if (!coast::in_bounds(x, y) || !coast::is_open_water(x, y)) err = reason::NOT_WATER;
+	else if (coast::zone_at(x, y) > level) err = reason::ZONE_LOCKED;
+	if (err >= 0) return reject(slot, op::C_CAST, (uint8_t)err);
+	uint8_t zone = coast::zone_at(x, y);
+	bool frenzy = in_frenzy(zone, x, y);
+	double luck = p.eff[STAT_LUCK], bite_eff = p.eff[STAT_BITE];
+	double bestk = INFINITY;
+	uint16_t best = 0;
+	for (auto &s : g.species) {
+		if (s.zone != zone) continue;
+		double w = rules::species_weight(s, luck, frenzy);
+		double k = -std::log(1.0 - rng_.f64()) / w;
+		if (k < bestk) bestk = k, best = s.id;
+	}
+	const GSpecies &sp = g.species[best];
+	double u = rng_.f64(), a = rng_.f64(), b = rng_.f64();
+	auto [wh, band] = rules::roll_weight(sp, luck, u, a, b);
+	double difficulty = rules::fight_difficulty(sp, (double)wh / 100.0);
+	size_t cell = stock_cell(x, y);
+	bool structure = rules::on_structure(x, y);
+	double delay = rules::bite_delay_s(rng_.f64(), bite_eff, (double)stock_[cell], frenzy, structure);
+	uint32_t bite_tick = tick + (uint32_t)std::ceil(delay * TICK_HZ);
+	uint8_t n_nib = (uint8_t)rng_.below(3);
+	uint32_t nib[2] = {NONE, NONE};
+	for (int i = 0; i < n_nib; i++) {
+		double t = delay * (0.3 + 0.55 * rng_.f64());
+		nib[i] = tick + (uint32_t)std::max(std::ceil(t * TICK_HZ), 1.0);
+	}
+	if (nib[1] < nib[0]) std::swap(nib[0], nib[1]);
+	Cast c{x, y, zone, sp.id, wh, band, difficulty, frenzy, cell, rules::hook_window_ms(sp), ACT_WAITING,
+	       {nib[0], nib[1]}, n_nib, 0, bite_tick, 0, 0, 0, std::nullopt, 0};
+	next_event_[slot] = n_nib > 0 ? std::min(nib[0], bite_tick) : bite_tick;
+	players_[slot]->cast = c;
+	bob_[slot] = {(int8_t)std::clamp(std::round(x - px), -127.0f, 127.0f), (int8_t)std::clamp(std::round(y - py), -127.0f, 127.0f)};
+	set_activity(slot, ACT_WAITING);
+	fish_event(slot, [&](Buf &e) { e.push_back(fish::CAST_OK), put(e, x), put(e, y), e.push_back(zone), e.push_back(frenzy); });
+}
+
+bool World::in_frenzy(uint8_t zone, float x, float y) const {
+	const Game &g = game();
+	if (zone == 0) {
+		float r = (float)g.world.big_frenzy_radius, fx = (float)big_.x, fy = (float)big_.y;
+		return (x - fx) * (x - fx) + (y - fy) * (y - fy) <= r * r;
+	}
+	const ZoneFrenzy &z = zone_frenzy_[zone - 1];
+	if (z.active) {
+		float r = (float)g.world.zone_frenzy_radius;
+		return (x - z.x) * (x - z.x) + (y - z.y) * (y - z.y) <= r * r;
+	}
+	return false;
+}
+
+void World::on_hook(size_t slot) {
+	Player &p = *players_[slot];
+	if (!p.cast) return reject(slot, op::C_HOOK, reason::BAD_STATE);
+	Cast &c = *p.cast;
+	if (c.phase == ACT_WAITING) {
+		clear_cast(slot);
+		fish_event(slot, [](Buf &e) { e.push_back(fish::SPOOKED); });
+	} else if (c.phase == ACT_BITING && tick <= c.hook_until) {
+		const GSpecies &sp = game().species[c.species];
+		auto params = rules::fight_params(sp, c.difficulty, p.eff[STAT_ROD], p.eff[STAT_REEL], p.eff[STAT_LINE]);
+		uint32_t seed = (uint32_t)(rng_.next() >> 32);
+		c.phase = ACT_FIGHTING;
+		c.seed = seed;
+		c.params = params;
+		c.fight_start = tick;
+		next_event_[slot] = tick + rules::FIGHT_TIMEOUT_S * TICK_HZ;
+		set_activity(slot, ACT_FIGHTING);
+		fish_event(slot, [&](Buf &e) {
+			e.push_back(fish::FIGHT), put(e, seed), e.push_back(params.style), put(e, params.h), put(e, params.fill);
+			put(e, params.drain), put(e, params.sc), put(e, params.rs), put(e, params.max_ticks);
+		});
+	} else if (c.phase == ACT_BITING) {
+		clear_cast(slot);
+		fish_event(slot, [](Buf &e) { e.push_back(fish::MISSED); });
+	} else reject(slot, op::C_HOOK, reason::BAD_STATE);
+}
+
+void World::on_fight_end(size_t slot, const std::vector<uint16_t> &toggles) {
+	Player &p = *players_[slot];
+	if (!p.cast || p.cast->phase != ACT_FIGHTING) return reject(slot, op::C_FIGHT_END, reason::BAD_STATE);
+	Cast c = *p.cast;
+	const rules::FightParams &params = *c.params;
+	for (size_t i = 1; i < toggles.size(); i++)
+		if (toggles[i] <= toggles[i - 1]) return reject(slot, op::C_FIGHT_END, reason::BAD_INPUT);
+	if (!toggles.empty() && toggles.back() >= params.max_ticks) return reject(slot, op::C_FIGHT_END, reason::BAD_INPUT);
+	auto [landed, ticks] = fight_replay(c.seed, params, toggles);
+	double elapsed = (double)(tick - c.fight_start) / TICK_HZ;
+	int bad = rules::fight_time_ok(ticks, elapsed);
+	if (bad >= 0) return escape(slot, (uint8_t)bad);
+	if (!landed) return escape(slot, fish::ESC_LOST);
+	clear_cast(slot);
+	record_catch(slot, c, rules::looks_inhuman(toggles.size(), ticks));
+}
+
+void World::record_catch(size_t slot, const Cast &c, bool flagged) {
+	const Game &g = game();
+	const GSpecies &sp = g.species[c.species];
+	Player &p = *players_[slot];
+	uint64_t value = rules::fish_value_cents(sp, c.wh, p.eff[STAT_MARKET]);
+	uint64_t bounty = rules::bounty_cents(sp, c.wh);
+	uint32_t bit = 1u << sp.id;
+	bool first = (p.dex_mask & bit) == 0;
+	p.dex_mask |= bit;
+	bool pb = c.wh > p.best_wh[sp.id];
+	if (pb) p.best_wh[sp.id] = c.wh;
+	if (sp.price) p.cooler.emplace_back(sp.id, c.wh, value);
+	else p.cents += bounty;
+	uint64_t dex_reward = 0;
+	if (first) {
+		bool all = true;
+		for (auto &s : g.species)
+			if (s.zone == sp.zone && !(p.dex_mask & (1u << s.id))) all = false;
+		if (all) {
+			dex_reward = g.zones[sp.zone].dex_reward * 100;
+			p.cents += dex_reward;
+		}
+	}
+	float &st = stock_[c.stock_cell];
+	st = std::max(st - (float)rules::STOCK_PER_CATCH, (float)rules::STOCK_MIN);
+	uint8_t flags = (first ? fish::CF_FIRST : 0) | (c.frenzy ? fish::CF_FRENZY : 0) | (!sp.price ? fish::CF_RELEASE : 0) |
+	                (flagged ? fish::CF_FLAGGED : 0) | (pb ? fish::CF_PERSONAL_BEST : 0);
+	uint16_t species = sp.id;
+	uint32_t wh = c.wh;
+	uint8_t band = c.band;
+	fish_event(slot, [&](Buf &e) {
+		e.push_back(fish::CAUGHT), put(e, species), put(e, wh), e.push_back(band), put(e, value), put(e, bounty);
+		put(e, dex_reward), e.push_back(flags);
+	});
+	send_wallet(slot, fish::W_UPDATE);
+	if (!flagged) {
+		if (band != rules::BAND_NORMAL || sp.rarity >= 2) feed(fish::FEED_CATCH, slot, species, wh, band, 0);
+		if (wh > server_best_[species]) {
+			bool had = server_best_[species] > 0;
+			server_best_[species] = wh;
+			if (had && band != rules::BAND_NORMAL) feed(fish::FEED_SERVER_BEST, slot, species, wh, band, 0);
+		}
+		if (dex_reward > 0) feed(fish::FEED_DEX, slot, 0, 0, 0, sp.zone);
+	}
+}
+
+bool World::at_town(size_t slot) const {
+	return state_vessel(states_[slot]) == coast::VESSEL_FOOT &&
+	       coast::near_building(xs_[slot], ys_[slot], game().world.interact_radius);
+}
+
+std::optional<std::pair<uint16_t, uint64_t>> World::sell_all(size_t slot) {
+	Player &p = *players_[slot];
+	if (p.cooler.empty()) return std::nullopt;
+	uint64_t total = 0;
+	for (auto &f : p.cooler) total += std::get<2>(f);
+	uint16_t n = (uint16_t)p.cooler.size();
+	p.cooler.clear();
+	p.cents += total;
+	return std::make_pair(n, total);
+}
+
+void World::on_sell(size_t slot) {
+	if (!at_town(slot)) return reject(slot, op::C_SELL, reason::NOT_AT_TOWN);
+	auto s = sell_all(slot);
+	if (!s) return reject(slot, op::C_SELL, reason::EMPTY);
+	auto [n, total] = *s;
+	send_wallet(slot, fish::W_SOLD, [&](Buf &e) { put(e, n), put(e, total); });
+}
+
+void World::on_buy_boat(size_t slot, uint8_t level) {
+	const Game &g = game();
+	bool town = at_town(slot);
+	Player &p = *players_[slot];
+	int err = -1;
+	if (level >= g.boats.size() || level == 0) err = reason::BAD_INPUT;
+	else if (!town) err = reason::NOT_AT_TOWN;
+	else if (level <= p.boat_level) err = reason::ALREADY_OWNED;
+	else if (level != p.boat_level + 1) err = reason::NEED_BOAT;
+	else if (p.cents < g.boats[level].price * 100) err = reason::NO_MONEY;
+	if (err >= 0) return reject(slot, op::C_BUY_BOAT, (uint8_t)err);
+	p.cents -= g.boats[level].price * 100;
+	p.boat_level = level;
+	boat_lv_[slot] = level;
+	update_vessel(slot);
+	send_wallet(slot, fish::W_BOAT, [&](Buf &e) { e.push_back(level); });
+	feed(fish::FEED_BOAT, slot, 0, 0, 0, level);
+}
+
+void World::on_open_box(size_t slot, uint8_t tier) {
+	const Game &g = game();
+	if (tier >= g.boxes.size()) return reject(slot, op::C_OPEN_BOX, reason::BAD_INPUT);
+	const GBox &b = g.boxes[tier];
+	bool town = at_town(slot);
+	Player &p = *players_[slot];
+	size_t t = tier;
+	uint64_t price = rules::box_price_cents(b, p.boxes_bought[t]);
+	int err = -1;
+	if (!town) err = reason::NOT_AT_TOWN;
+	else if (p.has_box) err = reason::PENDING_BOX;
+	else if (p.boat_level < b.boat_level) err = reason::NEED_BOAT;
+	else if (b.max_bought && p.boxes_bought[t] >= *b.max_bought) err = reason::SOLD_OUT;
+	else if (p.cents < price) err = reason::NO_MONEY;
+	if (err >= 0) return reject(slot, op::C_OPEN_BOX, (uint8_t)err);
+	auto odds = rules::box_odds(b, p.since_epic[t], p.since_leg[t]);
+	bool first_box = p.boxes_bought[t] == 0;
+	uint32_t se = p.since_epic[t], sl = p.since_leg[t];
+	uint8_t tiers[3];
+	for (auto &k : tiers) k = rules::tier_from_u(odds, rng_.f64());
+	uint8_t best = *std::max_element(tiers, tiers + 3);
+	if (best < 2 && se + 1 >= b.epic_pity) tiers[0] = 2;
+	if (b.legendary_pity && best < 3 && sl + 1 >= *b.legendary_pity) tiers[0] = 3;
+	if (first_box && best < 1 && tiers[0] == 0) tiers[0] = 1;
+	size_t k = rng_.below(3);
+	std::swap(tiers[0], tiers[k]);
+	best = *std::max_element(tiers, tiers + 3);
+	uint8_t stats[NUM_STATS] = {0, 1, 2, 3, 4, 5};
+	for (int i = 0; i < 3; i++) std::swap(stats[i], stats[i + rng_.below((uint32_t)(NUM_STATS - i))]);
+	for (int i = 0; i < 3; i++) p.box_cards[i] = {stats[i], tiers[i], rules::boost_amount(tiers[i], rng_.f64())};
+	p.cents -= price;
+	p.boxes_bought[t]++;
+	p.since_epic[t] = best >= 2 ? 0 : p.since_epic[t] + 1;
+	p.since_leg[t] = best >= 3 ? 0 : p.since_leg[t] + 1;
+	p.has_box = true;
+	p.box_tier = tier;
+	send_wallet(slot, fish::W_BOX, [&](Buf &e) { e.push_back(tier), put(e, price); });
+	if (best == 3) feed(fish::FEED_LEGENDARY_BOX, slot, 0, 0, 0, tier);
+}
+
+void World::on_pick(size_t slot, uint8_t index) {
+	Player &p = *players_[slot];
+	if (!p.has_box) return reject(slot, op::C_PICK, reason::BAD_STATE);
+	if (index > 2) return reject(slot, op::C_PICK, reason::BAD_INPUT);
+	auto [stat, rarity, boost] = p.box_cards[index];
+	(void)rarity;
+	p.stats[stat] += boost;
+	p.eff = rules::stat_effs(p.stats);
+	p.has_box = false;
+	send_wallet(slot, fish::W_PICKED, [&](Buf &e) { e.push_back(stat), put(e, boost); });
+}
+
+static bool has_control(const std::string &t) {
+	for (size_t i = 0; i < t.size(); i++) {
+		unsigned char c = (unsigned char)t[i];
+		if (c < 0x20 || c == 0x7F) return true;
+		if (c == 0xC2 && i + 1 < t.size() && (unsigned char)t[i + 1] >= 0x80 && (unsigned char)t[i + 1] <= 0x9F) return true;
+	}
+	return false;
+}
+
+void World::on_chat(size_t slot, const std::string &text) {
+	const Game &g = game();
+	std::string t = trim(text);
+	if (t.empty() || t.size() > g.world.chat_max_bytes || has_control(t)) return reject(slot, op::C_CHAT, reason::BAD_INPUT);
+	Player &p = *players_[slot];
+	if (tick < p.chat_ready || chat_idx_[slot] != NONE) return reject(slot, op::C_CHAT, reason::RATE);
+	p.chat_ready = tick + g.world.chat_cooldown_ticks;
+	chat_idx_[slot] = (uint32_t)chats_.size();
+	chats_.push_back(t);
+}
+
+// ---- the tick ----
+
+void World::simulate() {
+	const Game &g = game();
+	for (size_t s = 0; s < alive_.size(); s++) {
+		if (next_event_[s] > tick || !alive_[s]) continue;
+		auto &cast = players_[s]->cast;
+		if (!cast) {
+			next_event_[s] = NONE;
+			continue;
+		}
+		Cast &c = *cast;
+		if (c.phase == ACT_WAITING) {
+			if (c.nib_sent < c.nib_count && c.nibbles[c.nib_sent] <= tick && c.nibbles[c.nib_sent] < c.bite_tick) {
+				c.nib_sent++;
+				uint32_t next = c.nib_sent < c.nib_count ? std::min(c.nibbles[c.nib_sent], c.bite_tick) : c.bite_tick;
+				next_event_[s] = std::max(next, tick + 1);
+				fish_event(s, [](Buf &e) { e.push_back(fish::NIBBLE); });
+			} else if (c.bite_tick <= tick) {
+				c.phase = ACT_BITING;
+				uint32_t w = c.window_ms;
+				c.hook_until = tick + (w + rules::HOOK_GRACE_MS + 49) / 50;
+				c.deadline = tick + (w + rules::BITE_TIMEOUT_EXTRA_MS + 49) / 50;
+				next_event_[s] = c.deadline + 1;
+				set_activity(s, ACT_BITING);
+				fish_event(s, [&](Buf &e) { e.push_back(fish::BITE), put(e, (uint16_t)w); });
+			} else {
+				c.nib_sent = c.nib_count;
+				next_event_[s] = c.bite_tick;
+			}
+		} else if (c.phase == ACT_BITING) escape(s, fish::ESC_SPAT);
+		else escape(s, fish::ESC_TIMEOUT);
+	}
+	uint64_t k = tick / core().every_ticks;
+	if (k != big_k_) {
+		big_.seek(k, map_);
+		big_k_ = k;
+		world_dirty_ = true;
+		size_t a = begin(bcast_, op::S_HOTSPOT);
+		put(bcast_, tick), put(bcast_, (float)big_.x), put(bcast_, (float)big_.y), put(bcast_, (float)core().radius);
+		end(bcast_, a);
+		feed(fish::FEED_FRENZY, SIZE_MAX, 0, 0, 0, 0);
+	}
+	for (int z = 0; z < 2; z++) {
+		ZoneFrenzy &zf = zone_frenzy_[z];
+		if (zf.active) {
+			if (tick >= zf.end) {
+				zf.active = false;
+				zf.next_start = tick + 3000 + rng_.below(2400);
+				world_dirty_ = true;
+			}
+		} else if (tick >= zf.next_start) {
+			double y = 300.0 + rng_.f64() * 9400.0;
+			double x0 = z == 0 ? coast::coast_x(y) + 520.0 : 4520.0, x1 = z == 0 ? 4480.0 : 9700.0;
+			double x = x0 + rng_.f64() * (x1 - x0);
+			zf = {true, (float)x, (float)y, tick + g.world.zone_frenzy_ticks, zf.next_start};
+			world_dirty_ = true;
+			feed(fish::FEED_FRENZY, SIZE_MAX, 0, 0, 0, (uint8_t)(z + 1));
+		}
+	}
+	if (tick % TICK_HZ == 0)
+		for (float &s : stock_)
+			if (s < 1.0f) s = std::min(s + (float)rules::STOCK_REGROW_PER_S, 1.0f);
+	if (world_dirty_ || tick % g.world.density_every_ticks == 0) {
+		world_dirty_ = false;
+		uint8_t dens[DENSITY * DENSITY] = {};
+		float cs = coast::WORLD / (float)DENSITY;
+		for (size_t s = 0; s < alive_.size(); s++) {
+			if (!alive_[s]) continue;
+			size_t cx = std::min((size_t)(xs_[s] / cs), DENSITY - 1), cy = std::min((size_t)(ys_[s] / cs), DENSITY - 1);
+			uint8_t &d = dens[cy * DENSITY + cx];
+			if (d < 255) d++;
+		}
+		size_t a = begin(bcast_, op::S_WORLD);
+		put(bcast_, tick);
+		struct Fr {
+			uint8_t z;
+			float x, y, r;
+			uint32_t e;
+		};
+		std::vector<Fr> fr;
+		fr.push_back({0, (float)big_.x, (float)big_.y, (float)g.world.big_frenzy_radius,
+		              ((uint32_t)big_k_ + 1) * g.world.big_frenzy_every_ticks});
+		for (int z = 0; z < 2; z++)
+			if (zone_frenzy_[z].active)
+				fr.push_back({(uint8_t)(z + 1), zone_frenzy_[z].x, zone_frenzy_[z].y, (float)g.world.zone_frenzy_radius,
+				              zone_frenzy_[z].end});
+		bcast_.push_back((uint8_t)fr.size());
+		for (auto &f : fr) bcast_.push_back(f.z), put(bcast_, f.x), put(bcast_, f.y), put(bcast_, f.r), put(bcast_, f.e);
+		bcast_.insert(bcast_.end(), dens, dens + sizeof dens);
+		end(bcast_, a);
+		last_world_.assign(bcast_.begin() + (ptrdiff_t)a, bcast_.end());
+	}
+}
+
+void World::encode_and_grid() {
+	size_t n = alive_.size();
+	keys_.resize(n);
+	pool_.parallel_for(n, [&](size_t lo, size_t hi, int) {
+		for (size_t i = lo; i < hi; i++) {
+			if (!alive_[i]) {
+				keys_[i] = UINT64_MAX;
+				continue;
+			}
+			auto [cx, cy] = cell_xy(xs_[i], ys_[i]);
+			keys_[i] = ((uint64_t)(cy * GRID + cx) << 32) | i;
+		}
+	});
+	std::sort(keys_.begin(), keys_.end());
+	keys_.resize(online);
+	size_t m = keys_.size();
+	items_.resize(m), px_.resize(m), py_.resize(m), gid_.resize(m), fl_.resize(m);
+	pool_.parallel_for(m, [&](size_t lo, size_t hi, int) {
+		for (size_t j = lo; j < hi; j++) {
+			uint32_t q = (uint32_t)keys_[j];
+			items_[j] = q, px_[j] = xs_[q], py_[j] = ys_[q], gid_[j] = ids_[q];
+			uint8_t f = 0;
+			if (changed_[q]) f |= FL_CHANGED;
+			if (chat_idx_[q] != NONE) f |= FL_CHAT;
+			if ((tick + ids_[q]) % FAR_EVERY == 0) f |= FL_DUE;
+			fl_[j] = f;
+		}
+	});
+	pool_.parallel_for(GRID * GRID + 1, [&](size_t lo, size_t hi, int) {
+		size_t j = (size_t)(std::lower_bound(keys_.begin(), keys_.end(), (uint64_t)lo << 32) - keys_.begin());
+		for (size_t c = lo; c < hi; c++) {
+			while (j < m && (keys_[j] >> 32) < c) j++;
+			start_[c] = (uint32_t)j;
+		}
+	});
+}
+
+// The FDB layer's blocks, after interactor-avbd-guest's block-coloured sweep.
+// Before anyone moves, the players are sorted by cell and cut into K blocks of
+// about equal size, each cut moved to a cell edge (a cell never spans two
+// blocks). Blocks are coloured greedily in block order: a block takes the
+// lowest colour that no earlier block within reach holds (reach in cells: how
+// far one player's tick may write; blocks whose rows are farther apart cannot
+// touch the same row). Colour by colour, every core runs blocks of that colour:
+// each block moves its players, encodes them and commits its changed rows in
+// its own FDB transaction. The answer depends on K and the reach, never on the
+// core count. Tidepool's tick writes only the player's own row (reach 0), so
+// blocks never conflict and all are colour 0; FDB checks that claim, because
+// every key a block writes is also a read-conflict range (fdb_layer.hpp).
+void World::colour_blocks() {
+	size_t n = alive_.size();
+	bkeys_.resize(n);
+	pool_.parallel_for(n, [&](size_t lo, size_t hi, int) {
+		for (size_t i = lo; i < hi; i++) {
+			if (!alive_[i]) {
+				bkeys_[i] = UINT64_MAX;
+				continue;
+			}
+			auto [cx, cy] = cell_xy(xs_[i], ys_[i]);
+			bkeys_[i] = ((uint64_t)(cy * GRID + cx) << 32) | i;
+		}
+	});
+	std::sort(bkeys_.begin(), bkeys_.end());
+	bkeys_.resize(online);
+	size_t m = bkeys_.size();
+	size_t k = std::max<size_t>(1, std::min<size_t>((size_t)blocks_, m));
+	block_start_.clear();
+	block_start_.push_back(0);
+	for (size_t b = 1; b < k; b++) {
+		size_t cut = m * b / k;
+		while (cut < m && cut > 0 && (bkeys_[cut] >> 32) == (bkeys_[cut - 1] >> 32)) cut++;
+		if (cut > block_start_.back() && cut < m) block_start_.push_back(cut);
+	}
+	block_start_.push_back(m);
+	blocks_used = (int)block_start_.size() - 1;
+	block_colour_.assign((size_t)blocks_used, 0);
+	auto row_of = [&](size_t j) { return (int64_t)((bkeys_[j] >> 32) / GRID); };
+	auto conflicts = [&](size_t a, size_t b) {
+		if (block_start_[a] == block_start_[a + 1] || block_start_[b] == block_start_[b + 1]) return false;
+		if (reach_ <= 0) return false; // each player writes only its own row; cells are never split
+		int64_t a0 = row_of(block_start_[a]), a1 = row_of(block_start_[a + 1] - 1);
+		int64_t b0 = row_of(block_start_[b]), b1 = row_of(block_start_[b + 1] - 1);
+		return a0 <= b1 + reach_ && b0 <= a1 + reach_;
+	};
+	colours = 1;
+	for (size_t b = 0; b < (size_t)blocks_used; b++) {
+		uint64_t taken = 0;
+		for (size_t bb = 0; bb < b; bb++)
+			if (conflicts(b, bb)) taken |= 1ull << block_colour_[bb];
+		int c = 0;
+		while (c < 63 && ((taken >> c) & 1)) c++;
+		block_colour_[b] = c;
+		colours = std::max(colours, c + 1);
+	}
+	if (txns_.size() < (size_t)blocks_used + 1) txns_.resize((size_t)blocks_used + 1);
+}
+
+void World::run_block(size_t b) {
+	struct Row {
+		float x, y;
+		uint8_t layer, state, boat, pad;
+		uint32_t move_seq;
+		uint64_t use_total, cents;
+	};
+	static_assert(sizeof(Row) == 32);
+	BlockTxn &t = txns_[b];
+	for (size_t j = block_start_[b]; j < block_start_[b + 1]; j++) {
+		size_t i = (uint32_t)bkeys_[j];
+		auto [dx, dy] = dirs_[i];
+		if (dx != 0.0f || dy != 0.0f) std::tie(xs_[i], ys_[i]) = step_terrain(map_, xs_[i], ys_[i], dx, dy, layers_[i]);
+		auto &rec = recs_[i];
+		std::memcpy(&rec[0], &ids_[i], 4);
+		std::memcpy(&rec[4], &xs_[i], 4);
+		std::memcpy(&rec[8], &ys_[i], 4);
+		rec[12] = states_[i];
+		changed_[i] = states_[i] != prev_states_[i];
+		prev_states_[i] = states_[i];
+		const Player &p = *players_[i];
+		Row r{xs_[i], ys_[i], layers_[i], states_[i], boat_lv_[i], 0, move_seq_[i], p.use_total, p.cents};
+		std::array<uint8_t, 32> row;
+		std::memcpy(row.data(), &r, 32);
+		if (row_new_[i]) {
+			t.set_name(ids_[i], names_[i]);
+			row_new_[i] = false;
+		} else if (row == rows_[i]) continue;
+		rows_[i] = row;
+		t.set_player(ids_[i], row.data(), 32);
+	}
+	if (plant_) {
+		uint8_t one = 1;
+		t.set_tick(&one, 1); // every block writes the same row: a colouring FDB must refuse
+	}
+	if (!t.empty()) fdb_.start(t, colour_rv_);
+}
+
+// One tick's FDB step: the world transaction (the tick row, departed players)
+// and the blocks, colour by colour; the tick's frames go out after the last commit.
+void World::commit_rows() {
+	colour_blocks();
+	BlockTxn &w = txns_[(size_t)blocks_used];
+	for (uint32_t id : gone_) w.clear_player(id);
+	gone_.clear();
+	uint8_t t[20];
+	std::memcpy(t, &tick, 4);
+	std::memcpy(t + 4, &big_.x, 8);
+	std::memcpy(t + 12, &big_.y, 8);
+	w.set_tick(t, sizeof t);
+	if (plant_) w.clear(); // the planted lane's shared row is the blocks' own
+	if (!w.empty()) fdb_.start(w, -1);
+	std::vector<size_t> mine;
+	for (int c = 0; c < colours; c++) {
+		mine.clear();
+		for (size_t b = 0; b < (size_t)blocks_used; b++)
+			if (block_colour_[b] == c) mine.push_back(b);
+		colour_rv_ = fdb_.read_version(); // the colour's snapshot
+		pool_.parallel_for(mine.size(), [&](size_t lo, size_t hi, int) {
+			for (size_t q = lo; q < hi; q++) run_block(mine[q]);
+		});
+		for (size_t b : mine)
+			if (!txns_[b].empty()) fdb_.finish(txns_[b]);
+	}
+	if (!w.empty()) fdb_.finish(w);
+}
+
+// Fan-out: every view is its own, so each core builds and sends a share.
+void World::fanout() {
+	auto bchunks = Udp::chunk_broadcast(bcast_);
+	live_.clear();
+	for (size_t v = 0; v < alive_.size(); v++)
+		if (alive_[v]) live_.push_back(v);
+	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
+		Scratch &sc = scratch_[(size_t)th];
+		for (size_t k = lo; k < hi; k++) {
+			size_t v = live_[k];
+			build_view(v, sc);
+			View &view = views_[v];
+			sc.bytes += udp_.send_tick(sc.tx, players_[v]->sess, view.events, bchunks, view.out, view.unrel, tick);
+			view.events.clear(), view.out.clear(), view.unrel.clear();
+		}
+		udp_.flush(sc.tx);
+	});
+	for (auto &sc : scratch_) bytes += sc.bytes, sc.bytes = 0;
+}
+
+static void patch_count(Buf &out, size_t at, uint16_t n) { std::memcpy(&out[at + 7], &n, 2); }
+
+void World::build_view(size_t v, Scratch &sc) {
+	size_t n = alive_.size();
+	auto &stamp_ = sc.stamp;
+	auto &sends_ = sc.sends, &enters_ = sc.enters, &chat_from_ = sc.chat_from;
+	auto &bobs_ = sc.bobs;
+	if (stamp_.size() < n) stamp_.resize(n, 0);
+	sc.gen += 2;
+	if (sc.gen < 2) {
+		std::fill(stamp_.begin(), stamp_.end(), 0);
+		sc.gen = 2;
+	}
+	uint64_t was = (uint64_t)sc.gen << 32, kept = (uint64_t)(sc.gen + 1) << 32;
+	View &view = views_[v];
+	for (auto [idx, id] : view.vis) stamp_[idx] = was | id;
+	sends_.clear(), enters_.clear(), chat_from_.clear(), view.vis_new.clear();
+	float vx = xs_[v], vy = ys_[v];
+	const float R = AOI_KEEP;
+	size_t y0 = cell_xy(0, std::max(vy - R, 0.0f)).second, y1 = cell_xy(0, std::max(vy + R, 0.0f)).second;
+	for (size_t gy = y0; gy <= y1; gy++) {
+		float top = (float)gy * CELL, bot = (float)(gy + 1) * CELL;
+		float dy = vy < top ? top - vy : vy > bot ? vy - bot : 0.0f;
+		if (dy > R) continue;
+		float w = std::sqrt(R * R - dy * dy) + 0.01f;
+		size_t x0 = cell_xy(std::max(vx - w, 0.0f), 0).first, x1 = cell_xy(std::max(vx + w, 0.0f), 0).first;
+		size_t row = gy * GRID, a = start_[row + x0], b = start_[row + x1 + 1];
+		for (size_t k = a; k < b; k++) {
+			float ddx = px_[k] - vx, ddy = py_[k] - vy, d2 = ddx * ddx + ddy * ddy;
+			if (d2 > AOI_KEEP * AOI_KEEP) continue;
+			uint32_t q = items_[k];
+			if (q == v) continue;
+			uint32_t id = gid_[k];
+			bool seen = stamp_[q] == (was | id);
+			if (!seen && d2 > AOI * AOI) continue;
+			stamp_[q] = kept | id;
+			view.vis_new.push_back({q, id});
+			uint8_t f = fl_[k];
+			if (!seen) enters_.push_back(q), sends_.push_back(q);
+			else if (d2 <= NEAR * NEAR || (f & (FL_CHANGED | FL_DUE))) sends_.push_back(q);
+			if ((f & FL_CHAT) && d2 <= AOI * AOI) chat_from_.push_back(q);
+		}
+	}
+	if (chat_idx_[v] != NONE) chat_from_.push_back((uint32_t)v);
+	Buf &out = view.out;
+	for (uint32_t q : enters_) {
+		size_t a = begin(out, op::S_INFO);
+		put(out, ids_[q]), put_str(out, names_[q]);
+		end(out, a);
+	}
+	Buf &st = view.unrel;
+	for (size_t i = 0; i < sends_.size(); i += STATE_MAX_RECORDS) {
+		size_t m = std::min(STATE_MAX_RECORDS, sends_.size() - i);
+		size_t a = begin(st, op::S_STATE);
+		put(st, tick), put(st, (uint16_t)m);
+		for (size_t j = i; j < i + m; j++) st.insert(st.end(), recs_[sends_[j]].begin(), recs_[sends_[j]].end());
+		end(st, a);
+	}
+	bobs_.clear();
+	for (uint32_t q : sends_)
+		if (bob_[q].first || bob_[q].second) bobs_.push_back({ids_[q], bob_[q]});
+	for (size_t i = 0; i < bobs_.size(); i += BOBBERS_MAX) {
+		size_t m = std::min(BOBBERS_MAX, bobs_.size() - i);
+		size_t a = begin(st, op::S_BOBBERS);
+		put(st, tick), put(st, (uint16_t)m);
+		for (size_t j = i; j < i + m; j++) put(st, bobs_[j].first), put(st, bobs_[j].second.first), put(st, bobs_[j].second.second);
+		end(st, a);
+	}
+	size_t leaves_at = SIZE_MAX, nleave = 0;
+	for (auto [idx, id] : view.vis) {
+		if (stamp_[idx] == (kept | id)) continue;
+		if (leaves_at == SIZE_MAX || nleave == LEAVE_UDP_IDS) {
+			if (leaves_at != SIZE_MAX) patch_count(out, leaves_at, (uint16_t)nleave), end(out, leaves_at);
+			leaves_at = begin(out, op::S_LEAVE);
+			put(out, tick), put<uint16_t>(out, 0);
+			nleave = 0;
+		}
+		put(out, id);
+		nleave++;
+	}
+	if (leaves_at != SIZE_MAX) patch_count(out, leaves_at, (uint16_t)nleave), end(out, leaves_at);
+	for (uint32_t q : chat_from_) {
+		size_t a = begin(out, op::S_CHAT);
+		put(out, ids_[q]), put_str(out, chats_[chat_idx_[q]]);
+		end(out, a);
+	}
+	size_t a = begin(st, op::S_TICK_END);
+	put(st, tick), put(st, move_seq_[v]), put(st, vx), put(st, vy), st.push_back(states_[v]), st.push_back(layers_[v]);
+	end(st, a);
+	std::swap(view.vis, view.vis_new);
+}
+
+void World::step() {
+	auto t0 = std::chrono::steady_clock::now();
+	sweep_pending();
+	auto t1 = std::chrono::steady_clock::now();
+	commit_rows(); // the blocks: move, encode, commit
+	fdb_ms += ms_since(t1);
+	auto ts = std::chrono::steady_clock::now();
+	simulate();
+	encode_and_grid();
+	sim_ms += ms_since(ts);
+	(void)t0;
+	auto t2 = std::chrono::steady_clock::now();
+	fanout();
+	udp_.tick_flush();
+	std::fill(chat_idx_.begin(), chat_idx_.end(), NONE);
+	chats_.clear();
+	bcast_.clear();
+	tick++;
+	fan_ms += ms_since(t2);
+}
