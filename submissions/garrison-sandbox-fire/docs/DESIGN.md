@@ -46,10 +46,9 @@ with a dragon". Everything composes from these 6 frames.
 
 There is no RIDE op. A Countess's cell = the cell of the dragon she owns and is
 aboard. The server computes it; the client renders it. Flying is "own a dragon
-and
-be at its cell." The 3D _feel_ (banking, climb, tilt) is client-side (animation
-math); the server's authority is the dragon's 2D+stratum cell. No dragon, no
-flight; a dragon (level 2) is required for the long arcs.
+and be at its cell." The 3D _feel_ (banking, climb, tilt) is client-side (the
+dragon's Lottie animation); the server's authority is the dragon's 2D+stratum
+cell. No dragon, no flight; a dragon (level 2) is required for the long arcs.
 
 ## The 4 strata (frozen-core LAYER)
 
@@ -121,6 +120,15 @@ benefit lapses.
 - **Mill** — +1 TRAIN level every N ticks (folk grow stronger).
 - **Well** — +1 free SCULPT (a stratum bit sculpted for free while held).
 - **Tower** — Remnant advance range slower within a radius.
+
+## Art: animated Lottie
+
+The browser client is top-down 2D, and every piece of its art is an animated
+Lottie: the Countess and her folk, the dragons, the Remnant and her folk, the
+fortress, the Port, the five POI, the ability sigils and the HUD (6006). ThorVG
+draws them; vsrel relations pick each unit's animation and frame from its state
+(walk, use, fly, bank, idle), so the same state shows the same frame on every
+client.
 
 ## Why original
 

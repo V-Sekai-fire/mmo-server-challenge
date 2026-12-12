@@ -3,8 +3,8 @@
 # Actions runs them on every pull request and push to main (.github/workflows/static_checks.yml); `prek install`
 # runs the same set locally. See https://prek.j178.dev.
 
-# Vendored trees (the 6008 demo's hidama subrepos and copies, the 6007 contract) and build output.
-exclude = '^(docs/spike/(6008-fdb-demo|6007-asyncapi-31-contract)/|target/)'
+# The 6007 contract's npm tree and build output.
+exclude = '^(docs/spike/6007-asyncapi-31-contract/|target/)'
 
 [[repos]]
 repo = "https://github.com/DavidAnson/markdownlint-cli2"
