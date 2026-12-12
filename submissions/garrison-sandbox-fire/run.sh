@@ -2,7 +2,7 @@
 # Submission contract: runs as a normal user in the foreground. Receives
 # HOTSPOT_SEED and PORT (default 7000); binds UDP PORT..PORT+15.
 #
-# Starts this run's own FoundationDB (one fdbserver, memory engine, in a fresh
+# Starts this run's own FoundationDB (one fdbserver, the ssd-rocksdb-v1 engine, in a fresh
 # temporary directory: every run is a new world at tick 0), then the server,
 # which keeps the world's rows in it. The cluster's files go to /dev/shm (memory,
 # as the rules ask) when it has at least 1 GiB free, as on the official box;
@@ -38,7 +38,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM
-fdbcli -C "$CF" --exec "configure new single memory" --timeout 20 >/dev/null
+fdbcli -C "$CF" --exec "configure new single ssd-rocksdb-v1" --timeout 20 >/dev/null
 for _ in $(seq 1 40); do
 	fdbcli -C "$CF" --exec "status minimal" --timeout 5 2>/dev/null | grep -q "database is available" && break
 	sleep 0.5

@@ -11,4 +11,5 @@ source "$ENV"
 set -u
 cd "$HERE"
 mkdir -p build
-c++ -std=c++20 -O2 -ffp-contract=off -Wall -o build/garrison-server server/src/*.cpp -lfdb_c -lpthread
+# -g and frame pointers: symbols and stacks for bpftrace/perf profiling (about 1% cost)
+c++ -std=c++20 -O2 -g -fno-omit-frame-pointer -ffp-contract=off -Wall -o build/garrison-server server/src/*.cpp -lfdb_c -lpthread

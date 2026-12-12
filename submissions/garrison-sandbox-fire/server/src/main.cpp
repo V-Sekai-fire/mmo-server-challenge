@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	// Warm the fresh cluster before taking players: in its first 10-25 s a new
-	// FDB stalls a commit or two for 100-150 ms (memory engine snapshot, TLog
+	// FDB stalls a commit or two for 100-150 ms (seen with the memory engine: snapshot and TLog
 	// queue fsync: TLogQueueCommitSlow, CI 2026-12-12), long enough to make USE
 	// replies late. Commit a tick-sized load at 20 Hz until at least --warm-until
 	// seconds after run.sh started (--t0) and the last 40 commits each took under

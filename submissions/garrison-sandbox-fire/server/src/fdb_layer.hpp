@@ -21,22 +21,30 @@ class FdbLayer;
 
 class BlockTxn {
   public:
-	void set_player(uint32_t id, const uint8_t *row, size_t n);
+	// A block's rows: one value, ("tidepool", "block", b) = n x (u32 id, 32-byte row).
+	void set_block(uint32_t b, std::string packed);
+	// Clear the block keys from b on (blocks no longer cut this tick).
+	void clear_blocks_from(uint32_t b);
+	// The block owns cells [lo, hi]: one read and one write conflict range over
+	// ("tidepool", "cell", lo..hi), so two blocks of one colour that share a
+	// cell conflict, and FDB refuses the later one.
+	void guard_cells(uint32_t lo, uint32_t hi);
 	void set_name(uint32_t id, const std::string &name);
-	void clear_player(uint32_t id);
+	void clear_name(uint32_t id);
 	void set_tick(const uint8_t *row, size_t n);
-	bool empty() const { return ops_.empty(); }
+	bool empty() const { return ops_.empty() && ranges_.empty(); }
 	size_t size() const { return ops_.size(); }
-	void clear() { ops_.clear(); }
+	void clear() { ops_.clear(), ranges_.clear(); }
 
 	struct Op {
-		bool clear;
+		bool clear; // with a non-empty val: clear the range [key, val)
 		std::string key, val;
 	};
 
   private:
 	friend class FdbLayer;
 	std::vector<Op> ops_;
+	std::vector<std::pair<std::string, std::string>> ranges_; // read+write conflict ranges
 	FDB_transaction *tr_ = nullptr;
 	FDB_future *f_ = nullptr;
 	int attempts_ = 0;
