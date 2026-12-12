@@ -14,8 +14,9 @@ Tidepool byte for byte. Garrison itself is still a design, in `docs/`:
 - `docs/issues/RFD66606-6001.md` to `6006.md`: design, codec, server, theme,
   flake and client. The register is `docs/rfd/SERIALS.md` (this repository
   allocates 6NNN serials).
-- `docs/spike/`: spikes 6007 (AsyncAPI contract) and 6008 (the hidama-netphysd
-  FDB demo). `build.sh` does not build them.
+- `docs/spike/`: spike 6007 (AsyncAPI contract). `build.sh` does not build it.
+- `docs/tech-inventory.md`: every technology in the plan, its state and whether
+  a check validated it; `CHANGELOG.md` records the validation frontier.
 
 ### Publishing
 
@@ -25,6 +26,13 @@ in mmo-server-challenge run `git subrepo pull submissions/garrison-sandbox-fire`
 and push. Never edit that folder in mmo-server-challenge. The entry is submitted
 by a PR from that fork to arjaythedev/mmo-server-challenge. The deadline is
 2026-12-26.
+
+### Zones of control
+
+Garrison controls two things: the public web folder (`web/`) and the server.
+The bots and the challenge's harness (`tide-bot`, `crates/bridge`, CI) are the
+challenge's, not ours. In the two zones, Rust and Node are blocklisted, except
+for baking: a build-time bake tool may use them, nothing that runs may.
 
 ### Challenge rules that bind this tree
 
@@ -40,8 +48,6 @@ ones a change here can break:
   `PORT..PORT+15` and answers `HELLO` within 30 seconds. `web/index.html` must
   exist after `build.sh`. The bots load `terrain.txt` with `--terrain`.
 - Source only: no build output and no prebuilt binaries. `target/` is ignored.
-  Known violation: `docs/spike/6008-fdb-demo/net/engine/cube-engine.wasm` (1.6
-  MB) is a committed binary.
 - The wire format is fixed. Bots are players: no special-casing, and extension
   messages (`0xA0`-`0xFF`) go through the same code path. No kernel bypass
   (AF_XDP, DPDK, raw sockets).
@@ -69,20 +75,6 @@ container after `install.sh` and `build.sh`.
 
 - `Cargo.lock`: written by cargo.
 - `target/`: build output, ignored.
-
-### Vendored trees
-
-`docs/spike/6008-fdb-demo/third_party/hidama-flowrv`, `hidama-island`,
-`hidama-logic-language`, `hidama-logic-store` and `hidama-wt` are git subrepos
-that track `main`. hidama-island and hidama-logic-language each carry their own
-hidama-logic-store subrepo. Change each in its own repository, never in place.
-Then run `git subrepo pull <dir>` here. Merge subrepo PRs with a merge commit,
-never a squash, so that each `.gitrepo` parent stays reachable.
-
-`docs/spike/6008-fdb-demo` itself is a plain copy, not a subrepo: `src/`,
-`include/`, `tools/` and `CMakeLists.txt` come from hidama-netphysd, and `net/`
-and `index.html` come from hidama-netphysd's
-`hidama-fdb/spike/5020-cube-sandbox`. The copy here is newer than that source.
 
 ### Writing
 

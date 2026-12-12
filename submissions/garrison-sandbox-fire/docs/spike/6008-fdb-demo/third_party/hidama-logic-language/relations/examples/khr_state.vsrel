@@ -1,8 +1,0 @@
-// Plain KHR_interactivity: a custom variable, arithmetic and a branch with both arms.
-on start:
-  var v = 40
-  v := v + 2
-  if v < 41
-  | log("small {v}")
-  | log("large {v}")
-  log("v = {v}")
