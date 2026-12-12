@@ -49,6 +49,15 @@ class FdbLayer {
 	bool open(const std::string &cluster_file);
 	// Clear the subspace: each run starts a fresh world at tick 0.
 	bool reset();
+	// Commit a tick-sized load (256 rows) every 50 ms until min_s have passed and
+	// the last `streak` commits each took under max_ms, or until max_s; then
+	// clear it. A fresh cluster's one-off stalls happen here, not in play.
+	struct Warm {
+		double secs, worst_ms;
+		int commits;
+		bool settled;
+	};
+	Warm warm(double min_s, double max_s, int streak, double max_ms);
 	// The snapshot a colour's blocks all read: one read version for the colour
 	// (taken after the previous colour committed). With it, two blocks of one
 	// colour that write the same row always conflict, whatever their timing.

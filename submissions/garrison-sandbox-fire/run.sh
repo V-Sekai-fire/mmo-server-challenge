@@ -4,7 +4,11 @@
 #
 # Starts this run's own FoundationDB (one fdbserver, memory engine, in a fresh
 # temporary directory: every run is a new world at tick 0), then the server,
-# which keeps the world's rows in it.
+# which keeps the world's rows in it. The cluster's files go to /dev/shm (memory,
+# as the rules ask) when it has at least 1 GiB free, as on the official box;
+# a container's 64 MB /dev/shm is too small (Ratekeeper throttles every
+# transaction to 0 there), so CI's container uses /tmp. SQLite grows its files
+# in 1 MB chunks, not 100 MB.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 set +u
@@ -13,11 +17,16 @@ source /opt/garrison/devshell.sh
 set -u
 PORT="${PORT:-7000}"
 FDB_PORT="${FDB_PORT:-4790}"
-D="$(mktemp -d /tmp/garrison-fdb.XXXXXX)"
+SHM=/tmp
+if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(df -Pk /dev/shm | awk 'NR==2 {print $4}')" -ge 1048576 ]; then
+	SHM=/dev/shm
+fi
+D="$(mktemp -d "$SHM/garrison-fdb.XXXXXX")"
 CF="$D/fdb.cluster"
 echo "garrison:run@127.0.0.1:$FDB_PORT" >"$CF"
 mkdir -p "$D/data" "$D/log"
-fdbserver -p "127.0.0.1:$FDB_PORT" -C "$CF" -d "$D/data" -L "$D/log" >"$D/fdbserver.out" 2>&1 &
+fdbserver -p "127.0.0.1:$FDB_PORT" -C "$CF" -d "$D/data" -L "$D/log" \
+	--knob_sqlite_chunk_size_pages=256 >"$D/fdbserver.out" 2>&1 &
 FDB_PID=$!
 SRV_PID=
 cleanup() {

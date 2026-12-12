@@ -1,6 +1,8 @@
 #include "fdb_layer.hpp"
 #include <foundationdb/fdb_c_apiversion.g.h>
 #define FDB_API_VERSION FDB_LATEST_API_VERSION
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <foundationdb/fdb_c.h>
@@ -102,6 +104,40 @@ static void apply_ops(FDBTransaction *tr, const std::vector<BlockTxn::Op> &ops) 
 		if (o.clear) fdb_transaction_clear(tr, k, kn);
 		else fdb_transaction_set(tr, k, kn, (const uint8_t *)o.val.data(), (int)o.val.size());
 	}
+}
+
+FdbLayer::Warm FdbLayer::warm(double min_s, double max_s, int streak, double max_ms) {
+	using clk = std::chrono::steady_clock;
+	auto t0 = clk::now();
+	auto secs = [&] { return std::chrono::duration<double>(clk::now() - t0).count(); };
+	Warm w{0, 0, 0, false};
+	int good = 0;
+	std::string val(32, '\0');
+	for (int tick = 0;; tick++) {
+		if (secs() >= max_s) break;
+		if (secs() >= min_s && good >= streak) {
+			w.settled = true;
+			break;
+		}
+		BlockTxn b;
+		for (int i = 0; i < 256; i++) b.ops_.push_back({false, tuple_key("warm", i), val});
+		auto a = clk::now();
+		start(b, -1);
+		finish(b);
+		double ms = std::chrono::duration<double, std::milli>(clk::now() - a).count();
+		w.worst_ms = std::max(w.worst_ms, ms);
+		w.commits++;
+		good = ms < max_ms ? good + 1 : 0;
+		auto next = t0 + std::chrono::milliseconds(50 * (tick + 1));
+		std::this_thread::sleep_until(next);
+	}
+	w.secs = secs();
+	BlockTxn b;
+	for (int i = 0; i < 256; i++) b.ops_.push_back({true, tuple_key("warm", i), {}});
+	start(b, -1);
+	finish(b);
+	commits = 0, rows = 0;
+	return w;
 }
 
 int64_t FdbLayer::read_version() {
