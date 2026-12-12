@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <foundationdb/fdb_c.h>
+#include <pthread.h>
 #include <thread>
 
 static bool check(fdb_error_t e, const char *what) {
@@ -62,7 +63,10 @@ bool FdbLayer::open(const std::string &cluster_file) {
 	if (v > FDB_API_VERSION) v = FDB_API_VERSION;
 	if (!check(fdb_select_api_version(v), "select_api_version")) return false;
 	if (!check(fdb_setup_network(), "setup_network")) return false;
-	std::thread([] { check(fdb_run_network(), "run_network"); }).detach();
+	std::thread([] {
+		pthread_setname_np(pthread_self(), "fdb-net");
+		check(fdb_run_network(), "run_network");
+	}).detach();
 	if (!check(fdb_create_database(cluster_file.empty() ? nullptr : cluster_file.c_str(), &db_), "create_database"))
 		return false;
 	fprintf(stderr, "fdb: api version %d, cluster file %s\n", v, cluster_file.empty() ? "(default)" : cluster_file.c_str());

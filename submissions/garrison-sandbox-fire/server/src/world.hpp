@@ -77,6 +77,7 @@ class World : public NetHandler {
 	TickPool &pool_;
 	int blocks_, reach_;
 	int64_t colour_rv_ = -1;
+	std::vector<size_t> in_flight_; // the last colour's blocks, committing during build_views
 	bool plant_;
 	std::vector<uint64_t> bkeys_; // the tick's blocks: players sorted by cell before they move
 	std::vector<BlockTxn> txns_;
@@ -165,7 +166,9 @@ class World : public NetHandler {
 	void colour_blocks();
 	void run_block(size_t b);
 	void encode_and_grid();
-	void commit_rows();
-	void fanout();
+	void commit_start();
+	void commit_finish();
+	void build_views();
+	void send_views();
 	void build_view(size_t v, Scratch &sc);
 };

@@ -88,6 +88,63 @@ Steps, in order:
 - [ ] 3. Then the planned rows, one a step, in an order written here before
   each starts.
 
+## Targets: top 5 of Most Players
+
+The score is the highest player count that passes the 5-minute hold on the
+official `c6in.2xlarge` (8 vCPU, 12.5 Gbps); ties break on the hold's tick p99,
+then on fewer bytes per player per second. The top 5 go to the fun round.
+
+Upstream's official scores, read on 2026-12-12 (read-only; each PR's latest
+benchmark comment):
+
+| Rank | PR | Entry (stack) | Hold score | Hold tick p99 | Bytes/player/s |
+| --- | --- | --- | --- | --- | --- |
+| 1 | #3 | Hell Casino (Nelua) | 22,000 | 23 ms | 62,775 (NIC allowance exceeded) |
+| 2 | #8 | DOORBUSTER (Rust) | 20,000 | 34 ms | 56,221 |
+| 3 | #6 | Ghost Town (Valk) | 16,000 (older run; latest no score) | | |
+| 4 | #4 | Starfall Arena | 15,000 | 83 ms | 45,937 |
+| 5 | #5 | Starfall Meadow | 14,000 | 21 ms | 49,034 |
+| 6 | #7, #9 | Snow Man's Land; ABYSS (C) | 13,000 | 17 ms; 26 ms | 43,044; 44,742 |
+| 8 | #11 | Million-Pound Fish | 9,000 | 32 ms | 47,232 |
+
+Scores move fast: Hell Casino went from 5,000 to 22,000 between runs. The
+minimum targets for Garrison, written before any run that measures them:
+
+- [ ] **T0 seamless**: the bots see one seamless world (the rules: no
+  shards; players next to each other always see each other), with physics on.
+  This is absolute: no score counts without it. AVBD's multiple-world
+  (multi-island) code is broken for this in the cube test today, so physics
+  runs as one world until that is fixed.
+- [ ] **T1 score**: a 5-minute hold of at least 20,000 players (today's #2;
+  the cutoff for #5 is 14,000 and rising), 22,000 to keep a margin.
+- [ ] **T2 bytes**: at most 55,000 bytes per player per second at the hold
+  count. 12.5 Gbps is 1.56 GB/s; Hell Casino exceeded the NIC allowance at
+  23,000 x 66.5 KB = 1.53 GB/s. At 55 KB, 22,000 players use 1.21 GB/s (78%).
+- [ ] **T3 tick**: hold tick p99 at most 40 ms (the rule is 100 ms; the
+  leaders hold 23 to 34 ms, and p99 breaks ties).
+- [ ] **T4 cores**: the game layer, the physics layer and `fdbserver` share
+  the 8 vCPUs; the whole tick's work at most 25 ms p99 (half the tick) at the
+  T1 count.
+- [ ] **T5 FDB**: one tick's commits at the T1 count at most 10 ms p99. Round
+  1 L2: one commit of every player row passed at 1,000 players and failed at
+  5,000, so the rows must be batched per block, not one key a player.
+
+Measured toward the targets (round 2, frontier learning: levels start small
+and grow only when a level passes 8 of 8 seeds):
+
+- L1, the game layer alone (8 cores, `--threads 4`, `ssd-rocksdb-v1`), tide-bot
+  hold of 200 players for 60 s: seeds 1 to 3 pass, tick p99 12 to 13 ms,
+  1,963 bytes/player/s (seeds 4 to 8 running). Desk, not the official box.
+- L2, the physics layer's first step: the AVBD guest (`cube.elf`,
+  interactor-avbd-guest) on FlowRV, 16 cubes all awake, one core: 76,447 guest
+  instructions a tick, 1.20 ms mean (8% of a 64 Hz tick), 11.3 ms worst.
+- L1 with the commit overlapped (views built while the tick's last commits are
+  in flight): the minimal valid check (200 players, 65 s, seed 1) passes, tick
+  p99 12 ms; bpftrace, 10 s: tick 2 to 4 ms, the commit wait left after the
+  overlap 1 to 2 ms (2 to 4 ms before), views 32 to 64 us.
+- Not measured: anything above 200 players, the two layers together, the
+  official box.
+
 ## Challenge platform (fixed by the rules)
 
 | Technology | Role | Source | State | Validated |
@@ -115,7 +172,7 @@ Steps, in order:
 
 | Technology | Role | Source | State | Validated |
 | --- | --- | --- | --- | --- |
-| FoundationDB 8.0.1, stock (`apple/foundationdb`): Apple's release `.deb`s, unpacked by `flake.nix` | `run.sh` starts the run's own `fdbserver` (memory engine, one process) as the user | 6005, round 1 L1 | In the tree | ✅ |
+| FoundationDB 8.0.1, stock (`apple/foundationdb`): Apple's release `.deb`s, unpacked by `flake.nix` | `run.sh` starts the run's own `fdbserver` (`ssd-rocksdb-v1` engine, one process) as the user | 6005, round 1 L1 | In the tree | ✅ |
 | One FDB transaction a block, blocks of one colour at one read version | The tick's changed rows; frames go out after the last commit. Every written key is also a read-conflict range, added before the writes, so two blocks of one colour that share a row conflict | 6003, round 1 L2 | In the tree (200 players; not measured above) | ✅ |
 | FDB C ABI (`fdb_c.h`, `libfdb_c`) | The host's only link to FDB, at the library's own maximum API version (800) | 6005, 6010, round 1 L3 | In the tree | ✅ |
 | fdbserver simulation | Deterministic local testing | 6005 | Planned | |
@@ -126,7 +183,7 @@ Steps, in order:
 | hidama-logic-store | NetphysTxn concept, tuple codec, `Sha256.h` | 6003 | Upstream (vendored in hidama-netphysd) | ✅ |
 | hidama-logic-language (vsrel/vsirel, KanrenSlang) | Relational logic guest: the codec library (6002); a resident vsirel host over FDB | 6002, 6005, spike 6010 | Upstream (host not written) | ✅ |
 | MuJoCo resident guest (`mjc_world_guest.elf`) | The physics guest `netphysd` already serves | spike 6010 | Upstream (hidama-netphysd) | ✅ |
-| asmjit (on by default, x86_64) | Native digest gate: bit-identical to the compiled build and not slower | 6005 | Planned | |
+| AVBD physics built native (interactor-avbd-guest's native host, not the FlowRV guest) | The physics layer's solver on the box: compiled C++ and Lean, no interpreter and no JIT | operator, 2026-12-11 | Planned | |
 | sealNetphysd check | `netphysd` closure has no fdbserver internals | 6005 | Planned | |
 
 ## Network transport
@@ -169,7 +226,7 @@ Plain UDP, the frozen-core wire: the only transport into the server.
 | --- | --- | --- | --- | --- |
 | AsyncAPI 3.1 | The wire contract | spike 6007, `todo.md` | Spike (only `package.json` with js-yaml) | |
 | Nix flakes, nixpkgs (`flake.nix`, `flake.lock`) | The devshell `install.sh` realises (Determinate installer, `--init none`): g++ and FoundationDB 8.0.1 | 6005 | In the tree | ✅ |
-| FlakeHub | Publishing the flake | 6005 | Planned | |
+| Cachix | The flake's binary cache (replaces FlakeHub, operator 2026-12-11) | 6005 | Planned | |
 | CMake, Ninja | Builds `netphysd` and the tools | 6005 | Upstream (hidama-netphysd) | |
 | git subrepo | Vendors the hidama trees and this entry | AGENTS.md | In use | ✅ |
 | prek, markdownlint-cli2 | Markdown gate on this repository | `prek.toml` | In use | ✅ |
@@ -186,6 +243,9 @@ Plain UDP, the frozen-core wire: the only transport into the server.
   at tag `archive/webtransport-quic`.
 - [x] Remove OpenUSD (usd.elf) from the codec: one glTF 2.1 file is the
   archive and the shipped asset (6002, 6005).
+
+- [x] Remove asmjit (vetoed, operator 2026-12-11): AVBD is built native
+  instead of JIT-compiling the FlowRV guest.
 
 ### Archived for salvage
 

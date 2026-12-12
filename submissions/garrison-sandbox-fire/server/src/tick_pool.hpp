@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <pthread.h>
 #include <thread>
 #include <vector>
 #if defined(__x86_64__)
@@ -17,7 +19,13 @@
 class TickPool {
   public:
 	explicit TickPool(int threads) : threads_(threads < 1 ? 1 : threads) {
-		for (int t = 1; t < threads_; t++) workers_.emplace_back([this, t] { work(t); });
+		for (int t = 1; t < threads_; t++)
+			workers_.emplace_back([this, t] {
+				char name[16];
+				snprintf(name, sizeof name, "tick-%d", t);
+				pthread_setname_np(pthread_self(), name); // per-thread CPU in bpftrace/perf
+				work(t);
+			});
 	}
 	~TickPool() {
 		stop_.store(true);

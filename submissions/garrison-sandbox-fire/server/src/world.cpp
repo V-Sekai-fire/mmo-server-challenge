@@ -798,8 +798,12 @@ void World::run_block(size_t b) {
 }
 
 // One tick's FDB step: the world transaction (the tick row, departed players)
-// and the blocks, colour by colour; the tick's frames go out after the last commit.
-void World::commit_rows() {
+// and the blocks, colour by colour. Every colour but the last commits before
+// the next starts; the last colour's commits are left in flight, and
+// commit_finish() waits for them. The layer builds the tick's views meanwhile,
+// so the commit latency is hidden behind work; frames still go out only after
+// the last commit.
+void World::commit_start() {
 	colour_blocks();
 	BlockTxn &w = txns_[(size_t)blocks_used];
 	for (uint32_t id : gone_) w.clear_player(id);
@@ -811,32 +815,48 @@ void World::commit_rows() {
 	w.set_tick(t, sizeof t);
 	if (plant_) w.clear(); // the planted lane's shared row is the blocks' own
 	if (!w.empty()) fdb_.start(w, -1);
-	std::vector<size_t> mine;
+	in_flight_.clear();
 	for (int c = 0; c < colours; c++) {
-		mine.clear();
+		std::vector<size_t> mine;
 		for (size_t b = 0; b < (size_t)blocks_used; b++)
 			if (block_colour_[b] == c) mine.push_back(b);
 		colour_rv_ = fdb_.read_version(); // the colour's snapshot
 		pool_.parallel_for(mine.size(), [&](size_t lo, size_t hi, int) {
 			for (size_t q = lo; q < hi; q++) run_block(mine[q]);
 		});
-		for (size_t b : mine)
-			if (!txns_[b].empty()) fdb_.finish(txns_[b]);
+		if (c + 1 < colours) {
+			for (size_t b : mine)
+				if (!txns_[b].empty()) fdb_.finish(txns_[b]);
+		} else in_flight_ = mine;
 	}
+}
+
+void World::commit_finish() {
+	for (size_t b : in_flight_)
+		if (!txns_[b].empty()) fdb_.finish(txns_[b]);
+	in_flight_.clear();
+	BlockTxn &w = txns_[(size_t)blocks_used];
 	if (!w.empty()) fdb_.finish(w);
 }
 
-// Fan-out: every view is its own, so each core builds and sends a share.
-void World::fanout() {
-	auto bchunks = Udp::chunk_broadcast(bcast_);
+// Fan-out: every view is its own, so each core builds a share (while the
+// tick's last commits are in flight), then each core sends a share (after).
+void World::build_views() {
 	live_.clear();
 	for (size_t v = 0; v < alive_.size(); v++)
 		if (alive_[v]) live_.push_back(v);
 	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
 		Scratch &sc = scratch_[(size_t)th];
+		for (size_t k = lo; k < hi; k++) build_view(live_[k], sc);
+	});
+}
+
+void World::send_views() {
+	auto bchunks = Udp::chunk_broadcast(bcast_);
+	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
+		Scratch &sc = scratch_[(size_t)th];
 		for (size_t k = lo; k < hi; k++) {
 			size_t v = live_[k];
-			build_view(v, sc);
 			View &view = views_[v];
 			sc.bytes += udp_.send_tick(sc.tx, players_[v]->sess, view.events, bchunks, view.out, view.unrel, tick);
 			view.events.clear(), view.out.clear(), view.unrel.clear();
@@ -941,20 +961,22 @@ void World::build_view(size_t v, Scratch &sc) {
 void World::step() {
 	auto t0 = std::chrono::steady_clock::now();
 	sweep_pending();
-	auto t1 = std::chrono::steady_clock::now();
-	commit_rows(); // the blocks: move, encode, commit
-	fdb_ms += ms_since(t1);
+	commit_start(); // the blocks: move, encode, start their commits
 	auto ts = std::chrono::steady_clock::now();
 	simulate();
 	encode_and_grid();
+	build_views(); // while the last colour's commits are in flight
 	sim_ms += ms_since(ts);
-	(void)t0;
+	auto tf = std::chrono::steady_clock::now();
+	commit_finish(); // the commit wait that work did not cover
+	fdb_ms += ms_since(tf);
 	auto t2 = std::chrono::steady_clock::now();
-	fanout();
+	send_views();
 	udp_.tick_flush();
 	std::fill(chat_idx_.begin(), chat_idx_.end(), NONE);
 	chats_.clear();
 	bcast_.clear();
 	tick++;
 	fan_ms += ms_since(t2);
+	(void)t0;
 }
