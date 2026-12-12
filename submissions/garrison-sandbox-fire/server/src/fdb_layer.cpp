@@ -38,6 +38,8 @@ static void set_timeout(FDBTransaction *tr, int64_t ms) {
 	}
 }
 
+static void put_int_key(std::string &k, int64_t v) { put_int(k, v); }
+
 std::string tuple_key(const char *kind, int64_t id) {
 	std::string k;
 	put_str(k, "tidepool");
@@ -46,7 +48,22 @@ std::string tuple_key(const char *kind, int64_t id) {
 	return k;
 }
 
-void BlockTxn::set_block(uint32_t b, std::string packed) { ops_.push_back({false, tuple_key("block", b), std::move(packed)}); }
+// A block's rows go out in chunks of at most VALUE_CHUNK bytes, under
+// ("tidepool", "block", b, chunk): FDB refuses a value over 100,000 bytes, and a
+// block holds players/K x 36 bytes (25,000 players at K = 16 is 56 KB; 44,000 is
+// past the limit). The block's old chunks are cleared first, in the same
+// transaction, so a block that shrinks leaves no stale chunk behind.
+constexpr size_t VALUE_CHUNK = 90000;
+static void put_int_key(std::string &k, int64_t v);
+void BlockTxn::set_block(uint32_t b, std::string packed) {
+	std::string lo = tuple_key("block", b), hi = tuple_key("block", (int64_t)b + 1);
+	ops_.push_back({true, lo, hi});
+	for (size_t off = 0, ch = 0; off < packed.size() || ch == 0; off += VALUE_CHUNK, ch++) {
+		std::string k = lo;
+		put_int_key(k, (int64_t)ch);
+		ops_.push_back({false, std::move(k), packed.substr(off, VALUE_CHUNK)});
+	}
+}
 void BlockTxn::clear_blocks_from(uint32_t b) {
 	std::string end = tuple_key("block");
 	end += '\xff';
@@ -59,10 +76,23 @@ void BlockTxn::set_tick(const uint8_t *row, size_t n) {
 	ops_.push_back({false, tuple_key("tick"), std::string((const char *)row, n)});
 }
 
-bool FdbLayer::open(const std::string &cluster_file) {
+bool FdbLayer::open(const std::string &cluster_file, int buggify_pct) {
 	int v = fdb_get_max_api_version();
 	if (v > FDB_API_VERSION) v = FDB_API_VERSION;
 	if (!check(fdb_select_api_version(v), "select_api_version")) return false;
+	if (buggify_pct > 0) {
+		// FDB's client buggify: requests fail at random (commit_unknown_result,
+		// transaction_too_old, ...), so every error path in the layer runs. For
+		// correctness runs only; timing checks do not hold under it. Every
+		// section is activated, so each run reaches every client fault site;
+		// buggify_pct sets only how often an activated section fires. (At a
+		// random activation one run fired nothing and the next stalled.)
+		int64_t all = 100, p = buggify_pct;
+		check(fdb_network_set_option(FDB_NET_OPTION_CLIENT_BUGGIFY_ENABLE, nullptr, 0), "client_buggify_enable");
+		check(fdb_network_set_option(FDB_NET_OPTION_CLIENT_BUGGIFY_SECTION_ACTIVATED_PROBABILITY, (const uint8_t *)&all, 8), "buggify activated");
+		check(fdb_network_set_option(FDB_NET_OPTION_CLIENT_BUGGIFY_SECTION_FIRED_PROBABILITY, (const uint8_t *)&p, 8), "buggify fired");
+		fprintf(stderr, "fdb: client buggify on, every section activated, %d%% fired\n", buggify_pct);
+	}
 	if (!check(fdb_setup_network(), "setup_network")) return false;
 	std::thread([] {
 		pthread_setname_np(pthread_self(), "fdb-net");
@@ -168,8 +198,7 @@ int64_t FdbLayer::read_version() {
 void FdbLayer::start(BlockTxn &b, int64_t rv) {
 	if (!b.tr_) {
 		if (!check(fdb_database_create_transaction(db_, &b.tr_), "create_transaction")) return;
-		int64_t timeout = 1000;
-		set_timeout(b.tr_, timeout);
+		set_timeout(b.tr_, commit_timeout_ms);
 		b.attempts_ = 0;
 		if (rv >= 0) fdb_transaction_set_read_version(b.tr_, rv);
 	}
@@ -185,25 +214,34 @@ bool FdbLayer::finish(BlockTxn &b) {
 	}
 	bool ok = false;
 	for (;;) {
-		wait(b.f_);
+		(void)fdb_future_block_until_ready(b.f_);
 		fdb_error_t e = fdb_future_get_error(b.f_);
 		fdb_future_destroy(b.f_);
 		b.f_ = nullptr;
+		if (!e && inject_every > 0 && (++attempts_seen_ % (uint64_t)inject_every) == 0) {
+			e = 1020; // gold lane: as if FDB had refused the commit (the rows were written; the retry writes them again)
+			injected++;
+		}
 		if (!e) {
 			ok = true;
 			break;
 		}
-		if (e == 1020) colour_conflicts++; // not_committed: two blocks of one colour shared a row
-		if (++b.attempts_ >= 5) {
-			check(e, "commit");
+		if (e == 1020) colour_conflicts++;
+		// FDB's retry loop, capped (5 attempts, inside commit_timeout_ms) so a
+		// tick never waits on FDB past its budget. --no-retry gives up at once.
+		if (no_retry || ++b.attempts_ >= 5) {
+			if (!no_retry) check(e, "commit");
+			gave_up++;
 			break;
 		}
+		retries++;
 		FDBFuture *r = fdb_transaction_on_error(b.tr_, e);
 		wait(r);
 		fdb_error_t e2 = fdb_future_get_error(r);
 		fdb_future_destroy(r);
 		if (e2) {
 			check(e2, "commit");
+			gave_up++;
 			break;
 		}
 		apply_ops(b.tr_, b, b.ops_, b.ranges_);
@@ -216,5 +254,45 @@ bool FdbLayer::finish(BlockTxn &b) {
 	b.ranges_.clear();
 	commits++;
 	if (!ok) failures++;
+	return ok;
+}
+
+bool FdbLayer::read_block(uint32_t b, std::string &out) {
+	// Retried through on_error like any FDB reader: under buggify the read
+	// itself fails (proxy memory limit, timeouts), and an unread block must
+	// not count as a mismatch. false: still unreadable after the retries.
+	std::string lo = tuple_key("block", b), hi = tuple_key("block", (int64_t)b + 1);
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
+	set_timeout(tr, 5000);
+	bool ok = false;
+	for (int attempt = 0; attempt < 20; attempt++) {
+		out.clear();
+		std::string beg = lo;
+		fdb_error_t e = 0;
+		for (int more = 1, iter = 1; more && !e;) {
+			FDBFuture *f = fdb_transaction_get_range(tr, (const uint8_t *)beg.data(), (int)beg.size(), 0, 1, (const uint8_t *)hi.data(),
+			                                         (int)hi.size(), 0, 1, 0, 0, FDB_STREAMING_MODE_WANT_ALL, iter++, 0, 0);
+			(void)fdb_future_block_until_ready(f);
+			const FDBKeyValue *kv;
+			int n = 0;
+			e = fdb_future_get_keyvalue_array(f, &kv, &n, &more);
+			if (!e) {
+				for (int i = 0; i < n; i++) out.append((const char *)kv[i].value, kv[i].value_length);
+				if (n > 0) beg.assign((const char *)kv[n - 1].key, kv[n - 1].key_length), beg += '\0';
+			}
+			fdb_future_destroy(f);
+		}
+		if (!e) {
+			ok = true;
+			break;
+		}
+		FDBFuture *r = fdb_transaction_on_error(tr, e);
+		(void)fdb_future_block_until_ready(r);
+		fdb_error_t e2 = fdb_future_get_error(r);
+		fdb_future_destroy(r);
+		if (e2) break;
+	}
+	fdb_transaction_destroy(tr);
 	return ok;
 }

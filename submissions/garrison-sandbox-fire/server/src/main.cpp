@@ -7,6 +7,13 @@
 //   --cluster F   FDB cluster file (default: FDB's default cluster file)
 //   --t0 T        run.sh's start (epoch seconds): the warm-up's clock
 //   --warm-until S, --bind-by S  warm FDB until S s after t0, bind by S s (default 22, 26; --bind-by 0 = none)
+//   --audit K     every K ticks, read the blocks back and compare (a lost write shows here)
+//   --inject-fail N  gold lane: fail every Nth commit attempt ourselves
+//   --no-retry 1  never retry a failed commit
+//   --commit-timeout-ms T  a tick's transaction must land within T ms (default 40; 0 = none)
+//   --send-on-failure 1  planted lane: send a tick's frames even if its commit failed
+//   --early-release 1  planted lane: a block drops a crossing player before its destination is confirmed
+//   --buggify P   FDB client buggify at P percent (correctness runs only)
 //   --threads N   tick cores (default: the cores this process may run on)
 //   --blocks K    blocks a tick (default 16): each a core's job and one FDB transaction
 //   --reach R     cells a player's tick may write (default 0, Tidepool); sets the colouring
@@ -53,7 +60,8 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	FdbLayer fdb;
-	if (!fdb.open(cluster) || !fdb.reset()) {
+	int buggify = atoi(arg(argc, argv, "--buggify", "0"));
+	if (!fdb.open(cluster, buggify) || !fdb.reset()) {
 		fprintf(stderr, "fdb: cannot open and clear the tidepool subspace\n");
 		return 1;
 	}
@@ -82,13 +90,21 @@ int main(int argc, char **argv) {
 		cpu_set_t set;
 		threads = sched_getaffinity(0, sizeof set, &set) == 0 ? CPU_COUNT(&set) : (int)std::thread::hardware_concurrency();
 	}
-	int blocks = atoi(arg(argc, argv, "--blocks", "16"));
+	int blocks = std::min(64, atoi(arg(argc, argv, "--blocks", "16"))); // a block's contacts are a 64-bit mask
 	int reach = atoi(arg(argc, argv, "--reach", "0"));
 	bool plant = atoi(arg(argc, argv, "--plant-shared-row", "0")) != 0;
 	TickPool pool(threads);
 	fprintf(stderr, "tick: %d threads, %d blocks, reach %d cells%s\n", pool.threads(), blocks, reach,
 	        plant ? ", PLANTED shared row" : "");
 	World w(seed, std::move(map), udp, fdb, pool, blocks, reach, plant);
+	w.audit_ = atoi(arg(argc, argv, "--audit", "0"));
+	fdb.inject_every = atoi(arg(argc, argv, "--inject-fail", "0"));
+	fdb.no_retry = atoi(arg(argc, argv, "--no-retry", "0")) != 0;
+	fdb.commit_timeout_ms = atoi(arg(argc, argv, "--commit-timeout-ms", "40"));
+	w.send_on_failure_ = atoi(arg(argc, argv, "--send-on-failure", "0")) != 0;
+	w.early_release_ = atoi(arg(argc, argv, "--early-release", "0")) != 0;
+	if (w.audit_ || fdb.inject_every || fdb.no_retry)
+		fprintf(stderr, "fault lanes: audit every %d ticks, inject-fail every %d, no-retry %d\n", w.audit_, fdb.inject_every, (int)fdb.no_retry);
 	const int64_t TICK = 50'000'000;
 	int64_t next = Udp::now_ns(), last_report = next;
 	uint64_t ticks = 0, late = 0;
@@ -110,10 +126,12 @@ int main(int argc, char **argv) {
 			double secs = (double)(now - last_report) / 1e9, n = (double)std::max<uint64_t>(ticks, 1);
 			fprintf(stderr,
 			        "tick %u | online %zu | avg sim %.2fms fdb %.2fms fanout %.2fms | worst %.2fms | late %llu | out %.1f MB/s "
-			        "| fdb commits %llu failed %llu rows %llu colour-conflicts %llu | blocks %d colours %d | conns +%llu -%llu slow-kicks %llu tx-drops %llu\n",
+			        "| fdb commits %llu failed %llu rows %llu colour-conflicts %llu retries %llu gave-up %llu injected %llu audit %llu/%llu bad unread %llu lost %llu stale %llu skipped %llu crossings %llu kept %llu released %llu | blocks %d colours %d | conns +%llu -%llu slow-kicks %llu tx-drops %llu\n",
 			        w.tick, w.online, w.sim_ms / n, w.fdb_ms / n, w.fan_ms / n, worst, (unsigned long long)late,
 			        (double)w.bytes / secs / 1e6, (unsigned long long)fdb.commits.load(), (unsigned long long)fdb.failures.load(),
-			        (unsigned long long)fdb.rows.load(), (unsigned long long)fdb.colour_conflicts.load(), w.blocks_used, w.colours,
+			        (unsigned long long)fdb.rows.load(), (unsigned long long)fdb.colour_conflicts.load(), (unsigned long long)fdb.retries.load(),
+			        (unsigned long long)fdb.gave_up.load(), (unsigned long long)fdb.injected.load(), (unsigned long long)w.audit_mismatch,
+			        (unsigned long long)w.audited, (unsigned long long)w.audit_unread, (unsigned long long)w.audit_lost, (unsigned long long)w.audit_stale, (unsigned long long)w.skipped_ticks, (unsigned long long)w.crossings, (unsigned long long)w.kept, (unsigned long long)w.released, w.blocks_used, w.colours,
 			        (unsigned long long)udp.stats.accepted.load(), (unsigned long long)udp.stats.closed.load(),
 			        (unsigned long long)udp.stats.slow_kicks.load(), (unsigned long long)udp.stats.tx_drops.load());
 			w.sim_ms = w.fdb_ms = w.fan_ms = 0;

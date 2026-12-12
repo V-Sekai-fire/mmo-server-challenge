@@ -44,6 +44,8 @@ for _ in $(seq 1 40); do
 	sleep 0.5
 done
 cd "$HERE"
-build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" &
+# GARRISON_FLAGS: extra server flags for our own fault lanes (tools/lanes); the harness never sets it.
+# shellcheck disable=SC2086
+build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" ${GARRISON_FLAGS:-} &
 SRV_PID=$!
 wait "$SRV_PID"

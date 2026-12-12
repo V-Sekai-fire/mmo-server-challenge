@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include "world.hpp"
 #include <algorithm>
 #include <chrono>
@@ -72,6 +73,7 @@ void World::add_player(Session *s, const std::string &name) {
 		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({0, 0}), chat_idx_.push_back(NONE);
 		recs_.push_back({}), changed_.push_back(false), players_.emplace_back(), views_.emplace_back();
 		row_new_.push_back(false);
+		home_.push_back(-1), cur_.push_back(-1), home_rec_.push_back({}), pend_rec_.push_back({});
 	}
 	uint32_t id = next_id_++;
 	double x = 0, y = 0;
@@ -97,6 +99,7 @@ void World::add_player(Session *s, const std::string &name) {
 	dirs_[slot] = {0, 0};
 	chat_idx_[slot] = NONE;
 	row_new_[slot] = true;
+	home_[slot] = -1;
 	View &v = views_[slot];
 	v.vis.clear(), v.out.clear(), v.events.clear(), v.unrel.clear();
 	Player p;
@@ -121,6 +124,7 @@ void World::remove_player(size_t slot) {
 	players_[slot].reset();
 	gone_.push_back(ids_[slot]);
 	alive_[slot] = false;
+	home_[slot] = -1; // its home block drops it at its next commit
 	ids_[slot] = 0;
 	next_event_[slot] = NONE;
 	chat_idx_[slot] = NONE;
@@ -737,9 +741,33 @@ void World::colour_blocks() {
 	}
 	block_start_.push_back(m);
 	blocks_used = (int)block_start_.size() - 1;
-	block_colour_.assign((size_t)blocks_used, 0);
+	// The braid's contacts: each player's block this tick against its home.
+	// A block past the cut ones that still homes a player is written too (with
+	// only the copies it keeps), so it is never cleared under a confirmed row.
+	int total = blocks_used;
+	for (size_t j = 0; j < m; j++) {
+		size_t i = (uint32_t)bkeys_[j];
+		if (home_[i] >= total) total = home_[i] + 1;
+	}
+	for (int b = 0; b < blocks_used; b++)
+		for (size_t j = block_start_[(size_t)b]; j < block_start_[(size_t)b + 1]; j++) cur_[(uint32_t)bkeys_[j]] = b;
+	while ((int)block_start_.size() <= total) block_start_.push_back(m);
+	blocks_total_ = total;
+	held_.resize((size_t)total);
+	for (auto &h : held_) h.clear();
+	std::vector<uint64_t> contact((size_t)total, 0);
+	for (size_t j = 0; j < m; j++) {
+		size_t i = (uint32_t)bkeys_[j];
+		int h = home_[i], c = cur_[i];
+		if (h < 0 || h == c) continue;
+		crossings++;
+		held_[(size_t)h].push_back((uint32_t)i);
+		contact[(size_t)h] |= 1ull << c, contact[(size_t)c] |= 1ull << h;
+	}
+	block_colour_.assign((size_t)total, 0);
 	auto row_of = [&](size_t j) { return (int64_t)((bkeys_[j] >> 32) / GRID); };
 	auto conflicts = [&](size_t a, size_t b) {
+		if ((contact[a] >> b) & 1) return true; // a crossing joins them (the AVBD rule: no contact inside a colour)
 		if (block_start_[a] == block_start_[a + 1] || block_start_[b] == block_start_[b + 1]) return false;
 		if (reach_ <= 0) return false; // each player writes only its own row; cells are never split
 		int64_t a0 = row_of(block_start_[a]), a1 = row_of(block_start_[a + 1] - 1);
@@ -747,7 +775,7 @@ void World::colour_blocks() {
 		return a0 <= b1 + reach_ && b0 <= a1 + reach_;
 	};
 	colours = 1;
-	for (size_t b = 0; b < (size_t)blocks_used; b++) {
+	for (size_t b = 0; b < (size_t)total; b++) {
 		uint64_t taken = 0;
 		for (size_t bb = 0; bb < b; bb++)
 			if (conflicts(b, bb)) taken |= 1ull << block_colour_[bb];
@@ -756,7 +784,9 @@ void World::colour_blocks() {
 		block_colour_[b] = c;
 		colours = std::max(colours, c + 1);
 	}
-	if (txns_.size() < (size_t)blocks_used + 1) txns_.resize((size_t)blocks_used + 1);
+	block_ok_.assign((size_t)total, 0);
+	if (txns_.size() < (size_t)total + 1) txns_.resize((size_t)total + 1);
+	if (last_packed_.size() < (size_t)total) last_packed_.resize((size_t)total);
 }
 
 void World::run_block(size_t b) {
@@ -769,7 +799,7 @@ void World::run_block(size_t b) {
 	static_assert(sizeof(Row) == 32);
 	BlockTxn &t = txns_[b];
 	std::string packed;
-	packed.reserve((block_start_[b + 1] - block_start_[b]) * 36);
+	packed.reserve((block_start_[b + 1] - block_start_[b] + held_[b].size()) * 40);
 	for (size_t j = block_start_[b]; j < block_start_[b + 1]; j++) {
 		size_t i = (uint32_t)bkeys_[j];
 		auto [dx, dy] = dirs_[i];
@@ -783,18 +813,34 @@ void World::run_block(size_t b) {
 		prev_states_[i] = states_[i];
 		const Player &p = *players_[i];
 		Row r{xs_[i], ys_[i], layers_[i], states_[i], boat_lv_[i], 0, move_seq_[i], p.use_total, p.cents};
-		packed.append((const char *)&ids_[i], 4);
-		packed.append((const char *)&r, 32);
+		// a row: id, the tick that wrote it (the newer copy wins), the state
+		auto &out = pend_rec_[i];
+		std::memcpy(&out[0], &ids_[i], 4);
+		std::memcpy(&out[4], &tick, 4);
+		std::memcpy(&out[8], &r, 32);
+		packed.append((const char *)out.data(), 40);
 		if (row_new_[i]) {
 			t.set_name(ids_[i], names_[i]);
 			row_new_[i] = false;
 		}
 	}
-	// the block's rows as one value, and its cells as one conflict range
-	if (block_start_[b] < block_start_[b + 1]) {
-		t.set_block((uint32_t)b, std::move(packed));
-		t.guard_cells((uint32_t)(bkeys_[block_start_[b]] >> 32), (uint32_t)(bkeys_[block_start_[b + 1] - 1] >> 32));
+	// The crossings this block homes: released when the destination comes
+	// earlier in (colour, index) and committed, else kept until it has.
+	for (uint32_t i : held_[b]) {
+		size_t d = (size_t)cur_[i];
+		bool earlier = block_colour_[d] < block_colour_[b]; // a contact never joins one colour
+		if (early_release_ || (earlier && block_ok_[d])) {
+			__atomic_add_fetch(&released, 1, __ATOMIC_RELAXED);
+			continue;
+		}
+		__atomic_add_fetch(&kept, 1, __ATOMIC_RELAXED);
+		packed.append((const char *)home_rec_[i].data(), 40);
 	}
+	// the block's rows as one value, and its cells as one conflict range
+	if (audit_) last_packed_[b] = packed; // what this tick wrote, for the audit
+	t.set_block((uint32_t)b, std::move(packed)); // an empty block is written empty: nothing stale stays in it
+	if (block_start_[b] < block_start_[b + 1])
+		t.guard_cells((uint32_t)(bkeys_[block_start_[b]] >> 32), (uint32_t)(bkeys_[block_start_[b + 1] - 1] >> 32));
 	if (plant_) {
 		uint8_t one = 1;
 		t.set_tick(&one, 1); // every block writes the same row: a colouring FDB must refuse
@@ -810,9 +856,9 @@ void World::run_block(size_t b) {
 // the last commit.
 void World::commit_start() {
 	colour_blocks();
-	BlockTxn &w = txns_[(size_t)blocks_used];
+	BlockTxn &w = txns_[(size_t)blocks_total_];
 	for (uint32_t id : gone_) w.clear_name(id);
-	w.clear_blocks_from((uint32_t)blocks_used); // blocks not cut this tick
+	w.clear_blocks_from((uint32_t)blocks_total_); // blocks no player is in or homed by
 	gone_.clear();
 	uint8_t t[20];
 	std::memcpy(t, &tick, 4);
@@ -824,25 +870,42 @@ void World::commit_start() {
 	in_flight_.clear();
 	for (int c = 0; c < colours; c++) {
 		std::vector<size_t> mine;
-		for (size_t b = 0; b < (size_t)blocks_used; b++)
+		for (size_t b = 0; b < (size_t)blocks_total_; b++)
 			if (block_colour_[b] == c) mine.push_back(b);
 		colour_rv_ = fdb_.read_version(); // the colour's snapshot
 		pool_.parallel_for(mine.size(), [&](size_t lo, size_t hi, int) {
 			for (size_t q = lo; q < hi; q++) run_block(mine[q]);
 		});
 		if (c + 1 < colours) {
-			for (size_t b : mine)
-				if (!txns_[b].empty()) fdb_.finish(txns_[b]);
+			for (size_t b : mine) {
+				block_ok_[b] = txns_[b].empty() || fdb_.finish(txns_[b]);
+				commit_ok_ &= block_ok_[b] != 0;
+			}
 		} else in_flight_ = mine;
 	}
 }
 
-void World::commit_finish() {
-	for (size_t b : in_flight_)
-		if (!txns_[b].empty()) fdb_.finish(txns_[b]);
+bool World::commit_finish() {
+	bool ok = commit_ok_;
+	for (size_t b : in_flight_) {
+		block_ok_[b] = txns_[b].empty() || fdb_.finish(txns_[b]);
+		ok &= block_ok_[b] != 0;
+	}
 	in_flight_.clear();
-	BlockTxn &w = txns_[(size_t)blocks_used];
-	if (!w.empty()) fdb_.finish(w);
+	// The dual step (per contact, after every block's outcome is known): a
+	// player whose block committed is confirmed there, at this tick's row.
+	for (int b = 0; b < blocks_used; b++) {
+		if (!block_ok_[(size_t)b]) continue;
+		for (size_t j = block_start_[(size_t)b]; j < block_start_[(size_t)b + 1]; j++) {
+			size_t i = (uint32_t)bkeys_[j];
+			home_[i] = b;
+			home_rec_[i] = pend_rec_[i];
+		}
+	}
+	BlockTxn &w = txns_[(size_t)blocks_total_];
+	if (!w.empty()) ok &= fdb_.finish(w);
+	commit_ok_ = true;
+	return ok;
 }
 
 // Fan-out: every view is its own, so each core builds a share (while the
@@ -974,8 +1037,65 @@ void World::step() {
 	build_views(); // while the last colour's commits are in flight
 	sim_ms += ms_since(ts);
 	auto tf = std::chrono::steady_clock::now();
-	commit_finish(); // the commit wait that work did not cover
+	// Exactly as strict as FDB: a player sees committed state only. If any of
+	// this tick's transactions failed, timed out or came back unknown, the tick
+	// did not happen as far as players know: its frames are not sent, every
+	// view goes back to the last tick that was shown, and its reliable events,
+	// broadcasts and chat wait for the next tick, whose absolute rows supersede it.
+	bool shown = commit_finish() || send_on_failure_;
 	fdb_ms += ms_since(tf);
+	if (audit_ && tick % (uint32_t)audit_ == 0) {
+		// The audit, on shown and held-back ticks alike: what FDB holds for each
+		// block that committed must be what it wrote, and the world a reader of
+		// FDB sees (the newest copy of each player) must hold every confirmed
+		// player. The bots never read FDB, so this is the check that sees it.
+		std::string got;
+		std::unordered_map<uint32_t, std::array<uint8_t, 40>> newest; // the world as a reader of FDB sees it
+		bool whole = true;
+		for (int b = 0; b < blocks_total_; b++) {
+			if (!fdb_.read_block((uint32_t)b, got)) {
+				audit_unread++;
+				whole = false;
+				continue;
+			}
+			audited++;
+			if ((shown || block_ok_[(size_t)b]) && got != last_packed_[(size_t)b]) audit_mismatch++; // frames sent claim every block
+			for (size_t o = 0; o + 40 <= got.size(); o += 40) {
+				uint32_t id, st, have;
+				std::memcpy(&id, &got[o], 4), std::memcpy(&st, &got[o + 4], 4);
+				auto it = newest.find(id);
+				if (it != newest.end()) {
+					std::memcpy(&have, &it->second[4], 4);
+					if (have >= st) continue;
+				}
+				std::memcpy(newest[id].data(), &got[o], 40);
+			}
+		}
+		// Every confirmed player is in FDB, and FDB's newest copy is the confirmed one.
+		for (size_t i = 0; whole && i < alive_.size(); i++) {
+			if (!alive_[i] || home_[i] < 0) continue;
+			auto it = newest.find(ids_[i]);
+			uint32_t have, want;
+			if (it == newest.end()) {
+				audit_lost++;
+				continue;
+			}
+			std::memcpy(&have, &it->second[4], 4), std::memcpy(&want, &home_rec_[i][4], 4);
+			// newer is legal (a commit that timed out may still land); older is a lost write
+			if (have < want || (have == want && it->second != home_rec_[i])) audit_stale++;
+		}
+	}
+	if (!shown) {
+		skipped_ticks++;
+		for (size_t v : live_) {
+			View &view = views_[v];
+			std::swap(view.vis, view.vis_new); // back to the views of the last tick shown
+			view.out.clear(), view.unrel.clear();
+		}
+		udp_.tick_flush();
+		tick++;
+		return;
+	}
 	auto t2 = std::chrono::steady_clock::now();
 	send_views();
 	udp_.tick_flush();

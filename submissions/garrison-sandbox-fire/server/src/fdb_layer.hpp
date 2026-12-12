@@ -54,7 +54,7 @@ class FdbLayer {
   public:
 	// Selects the library's own maximum API version, starts the network thread
 	// and opens the cluster file ("" = the default cluster file).
-	bool open(const std::string &cluster_file);
+	bool open(const std::string &cluster_file, int buggify_pct = 0);
 	// Clear the subspace: each run starts a fresh world at tick 0.
 	bool reset();
 	// Commit a tick-sized load (256 rows) every 50 ms until min_s have passed and
@@ -75,9 +75,19 @@ class FdbLayer {
 	void start(BlockTxn &b, int64_t rv);
 	bool finish(BlockTxn &b); // false: given up after retries
 	std::atomic<uint64_t> commits{0}, failures{0}, rows{0}, colour_conflicts{0};
+	// Fault lanes. retries: errors FDB returned that were retried; gave_up:
+	// commits abandoned after their retries (their rows are lost).
+	std::atomic<uint64_t> retries{0}, gave_up{0}, injected{0};
+	int inject_every = 0; // gold lane: fail every Nth commit attempt ourselves (1020)
+	bool no_retry = false; // never retry a failed commit
+	int64_t commit_timeout_ms = 40; // a tick's transaction (retries included) must land inside this
+	// Read a block's rows back (all its chunks, in order) at a fresh read
+	// version. false: FDB would not answer, even after retries.
+	bool read_block(uint32_t b, std::string &out);
 
   private:
 	FDB_database *db_ = nullptr;
+	uint64_t attempts_seen_ = 0;
 };
 
 // The tuple encoding of ("tidepool", kind, id) and ("tidepool", kind).
