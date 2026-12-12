@@ -10,6 +10,7 @@
 # transaction to 0 there), so CI's container uses /tmp. SQLite grows its files
 # in 1 MB chunks, not 100 MB.
 set -euo pipefail
+T0="$(date +%s.%N)" # the 30 s to answer HELLO count from here
 HERE="$(cd "$(dirname "$0")" && pwd)"
 set +u
 # shellcheck disable=SC1090
@@ -43,6 +44,6 @@ for _ in $(seq 1 40); do
 	sleep 0.5
 done
 cd "$HERE"
-build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" &
+build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" &
 SRV_PID=$!
 wait "$SRV_PID"

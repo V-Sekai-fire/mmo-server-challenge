@@ -5,7 +5,8 @@
 //   --terrain P   terrain map (default terrain.txt; `none` = the open map)
 //   --data DIR    data/core.json and data/game_data.json (default data)
 //   --cluster F   FDB cluster file (default: FDB's default cluster file)
-//   --warm-min S, --warm-max S  FDB warm-up before binding (default 15, 20; 0 = none)
+//   --t0 T        run.sh's start (epoch seconds): the warm-up's clock
+//   --warm-until S, --bind-by S  warm FDB until S s after t0, bind by S s (default 22, 26; --bind-by 0 = none)
 //   --threads N   tick cores (default: the cores this process may run on)
 //   --blocks K    blocks a tick (default 16): each a core's job and one FDB transaction
 //   --reach R     cells a player's tick may write (default 0, Tidepool); sets the colouring
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <ctime>
 #include <sched.h>
 #include <sys/resource.h>
 #include <thread>
@@ -55,17 +57,21 @@ int main(int argc, char **argv) {
 		fprintf(stderr, "fdb: cannot open and clear the tidepool subspace\n");
 		return 1;
 	}
-	// Warm the fresh cluster before taking players: in its first 10-20 s a new
+	// Warm the fresh cluster before taking players: in its first 10-25 s a new
 	// FDB stalls a commit or two for 100-150 ms (memory engine snapshot, TLog
-	// queue fsync: TLogQueueCommitSlow, CI 2026-12-12), long enough to make
-	// USE replies late. Commit a tick-sized load at 20 Hz until at least
-	// --warm-min seconds have passed and the last 40 commits each took under
-	// 20 ms, or --warm-max seconds (HELLO must answer within 30 s of run.sh).
-	double warm_min = atof(arg(argc, argv, "--warm-min", "15")), warm_max = atof(arg(argc, argv, "--warm-max", "20"));
-	if (warm_max > 0) {
-		auto r = fdb.warm(warm_min, warm_max, 40, 20.0);
-		fprintf(stderr, "fdb warm-up: %.1f s, %d commits, worst %.1f ms, %s\n", r.secs, r.commits, r.worst_ms,
-		        r.settled ? "settled" : "not settled (cap reached)");
+	// queue fsync: TLogQueueCommitSlow, CI 2026-12-12), long enough to make USE
+	// replies late. Commit a tick-sized load at 20 Hz until at least --warm-until
+	// seconds after run.sh started (--t0) and the last 40 commits each took under
+	// 20 ms, and never past --bind-by seconds: the rules give 30 s to answer HELLO.
+	double t0 = atof(arg(argc, argv, "--t0", "0"));
+	double warm_until = atof(arg(argc, argv, "--warm-until", "22")), bind_by = atof(arg(argc, argv, "--bind-by", "26"));
+	if (bind_by > 0) {
+		timespec now;
+		clock_gettime(CLOCK_REALTIME, &now);
+		double since = t0 > 0 ? (double)now.tv_sec + (double)now.tv_nsec / 1e9 - t0 : 0;
+		auto r = fdb.warm(std::max(0.0, warm_until - since), std::max(0.0, bind_by - since), 40, 20.0);
+		fprintf(stderr, "fdb warm-up: started %.1f s after run.sh, %.1f s, %d commits, worst %.1f ms, %s\n", since, r.secs,
+		        r.commits, r.worst_ms, r.settled ? "settled" : "not settled (bind-by reached)");
 	}
 	Udp udp;
 	if (!udp.start("0.0.0.0", (uint16_t)port, nports)) return 1;
