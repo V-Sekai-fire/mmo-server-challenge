@@ -5,8 +5,8 @@
 ;
 [subrepo]
 	remote = https://github.com/V-Sekai-fire/garrison-sandbox-fire.git
-	branch = main
-	commit = b06e45354db2efb5b60a184922e737f29c8b5167
-	parent = b15b7413de1596236b09d2b57d8b828b90f2507f
+	branch = ci/rocksdb-stall-probe
+	commit = c703dea52e537bf28aa90a4d451840d2ebe93906
+	parent = 602993a031d855a7afbebe06ba0b3781a8cd682c
 	method = merge
 	cmdver = 0.4.9

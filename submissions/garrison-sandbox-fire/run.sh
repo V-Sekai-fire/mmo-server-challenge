@@ -44,6 +44,15 @@ for _ in $(seq 1 40); do
 	sleep 0.5
 done
 cd "$HERE"
+# PROBE (ci/rocksdb-stall-probe only): every 5 s, the FDB trace events that can
+# stall a commit, counted by type, with the seconds since run.sh started.
+(
+	while sleep 5; do
+		now=$(date +%s.%N)
+		ev=$(cat "$D"/log/*.xml 2>/dev/null | grep -oE 'Type="[A-Za-z]*(Slow|Stall|Delay|Flush|Compaction|Throttl|Overload|Recovery)[A-Za-z]*"' | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+		echo "probe t=$(echo "$now - $T0" | bc | cut -d. -f1)s $ev" >&2
+	done
+) &
 build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" &
 SRV_PID=$!
 wait "$SRV_PID"
