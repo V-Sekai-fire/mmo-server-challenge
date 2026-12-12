@@ -77,6 +77,7 @@ class World : public NetHandler {
 	TickPool &pool_;
 	int blocks_, reach_;
 	int64_t colour_rv_ = -1;
+	std::vector<size_t> in_flight_; // the last colour's blocks, committing during build_views
 	bool plant_;
 	std::vector<uint64_t> bkeys_; // the tick's blocks: players sorted by cell before they move
 	std::vector<BlockTxn> txns_;
@@ -105,7 +106,6 @@ class World : public NetHandler {
 	std::vector<bool> changed_;
 	std::vector<std::optional<Player>> players_;
 	std::vector<View> views_;
-	std::vector<std::array<uint8_t, 32>> rows_; // last row committed to FDB
 	std::vector<bool> row_new_;
 	std::vector<uint32_t> gone_; // ids to clear in FDB this tick
 	std::vector<size_t> free_;
@@ -165,7 +165,9 @@ class World : public NetHandler {
 	void colour_blocks();
 	void run_block(size_t b);
 	void encode_and_grid();
-	void commit_rows();
-	void fanout();
+	void commit_start();
+	void commit_finish();
+	void build_views();
+	void send_views();
 	void build_view(size_t v, Scratch &sc);
 };

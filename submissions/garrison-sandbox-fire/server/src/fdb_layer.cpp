@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <foundationdb/fdb_c.h>
+#include <pthread.h>
 #include <thread>
 
 static bool check(fdb_error_t e, const char *what) {
@@ -45,14 +46,15 @@ std::string tuple_key(const char *kind, int64_t id) {
 	return k;
 }
 
-void BlockTxn::set_player(uint32_t id, const uint8_t *row, size_t n) {
-	ops_.push_back({false, tuple_key("player", id), std::string((const char *)row, n)});
+void BlockTxn::set_block(uint32_t b, std::string packed) { ops_.push_back({false, tuple_key("block", b), std::move(packed)}); }
+void BlockTxn::clear_blocks_from(uint32_t b) {
+	std::string end = tuple_key("block");
+	end += '\xff';
+	ops_.push_back({true, tuple_key("block", b), end});
 }
+void BlockTxn::guard_cells(uint32_t lo, uint32_t hi) { ranges_.push_back({tuple_key("cell", lo), tuple_key("cell", (int64_t)hi + 1)}); }
 void BlockTxn::set_name(uint32_t id, const std::string &name) { ops_.push_back({false, tuple_key("name", id), name}); }
-void BlockTxn::clear_player(uint32_t id) {
-	ops_.push_back({true, tuple_key("player", id), {}});
-	ops_.push_back({true, tuple_key("name", id), {}});
-}
+void BlockTxn::clear_name(uint32_t id) { ops_.push_back({true, tuple_key("name", id), {}}); }
 void BlockTxn::set_tick(const uint8_t *row, size_t n) {
 	ops_.push_back({false, tuple_key("tick"), std::string((const char *)row, n)});
 }
@@ -62,7 +64,10 @@ bool FdbLayer::open(const std::string &cluster_file) {
 	if (v > FDB_API_VERSION) v = FDB_API_VERSION;
 	if (!check(fdb_select_api_version(v), "select_api_version")) return false;
 	if (!check(fdb_setup_network(), "setup_network")) return false;
-	std::thread([] { check(fdb_run_network(), "run_network"); }).detach();
+	std::thread([] {
+		pthread_setname_np(pthread_self(), "fdb-net");
+		check(fdb_run_network(), "run_network");
+	}).detach();
 	if (!check(fdb_create_database(cluster_file.empty() ? nullptr : cluster_file.c_str(), &db_), "create_database"))
 		return false;
 	fprintf(stderr, "fdb: api version %d, cluster file %s\n", v, cluster_file.empty() ? "(default)" : cluster_file.c_str());
@@ -86,22 +91,29 @@ bool FdbLayer::reset() {
 	return ok;
 }
 
-static void apply_ops(FDBTransaction *tr, const std::vector<BlockTxn::Op> &ops) {
-	// A block "reads" every row it writes: two blocks of one colour that share a
-	// row conflict, and FDB refuses the later one. The read-conflict ranges go in
-	// before any write: FDB's read-your-writes layer drops a read conflict on a
-	// key the transaction has already written (measured: written first, staggered
-	// commits at one read version all succeed; conflict first, all but one get 1020).
-	for (auto &o : ops) {
-		std::string end = o.key + '\0';
-		if (fdb_transaction_add_conflict_range(tr, (const uint8_t *)o.key.data(), (int)o.key.size(),
-		                                       (const uint8_t *)end.data(), (int)end.size(), FDB_CONFLICT_RANGE_TYPE_READ)) {
-		}
+static void conflict(FDBTransaction *tr, const std::string &b, const std::string &e, FDBConflictRangeType type) {
+	if (fdb_transaction_add_conflict_range(tr, (const uint8_t *)b.data(), (int)b.size(), (const uint8_t *)e.data(), (int)e.size(),
+	                                       type)) {
 	}
+}
+
+static void apply_ops(FDBTransaction *tr, const BlockTxn &bt, const std::vector<BlockTxn::Op> &ops,
+                      const std::vector<std::pair<std::string, std::string>> &ranges) {
+	(void)bt;
+	// Conflict ranges go in before any write: FDB's read-your-writes layer drops
+	// a read conflict on a key the transaction has already written (measured:
+	// written first, staggered commits at one read version all succeed;
+	// conflict first, all but one get 1020).
+	for (auto &r : ranges) {
+		conflict(tr, r.first, r.second, FDB_CONFLICT_RANGE_TYPE_READ);
+		conflict(tr, r.first, r.second, FDB_CONFLICT_RANGE_TYPE_WRITE);
+	}
+	for (auto &o : ops) conflict(tr, o.key, o.clear && !o.val.empty() ? o.val : o.key + '\0', FDB_CONFLICT_RANGE_TYPE_READ);
 	for (auto &o : ops) {
 		const uint8_t *k = (const uint8_t *)o.key.data();
 		int kn = (int)o.key.size();
-		if (o.clear) fdb_transaction_clear(tr, k, kn);
+		if (o.clear && !o.val.empty()) fdb_transaction_clear_range(tr, k, kn, (const uint8_t *)o.val.data(), (int)o.val.size());
+		else if (o.clear) fdb_transaction_clear(tr, k, kn);
 		else fdb_transaction_set(tr, k, kn, (const uint8_t *)o.val.data(), (int)o.val.size());
 	}
 }
@@ -161,7 +173,7 @@ void FdbLayer::start(BlockTxn &b, int64_t rv) {
 		b.attempts_ = 0;
 		if (rv >= 0) fdb_transaction_set_read_version(b.tr_, rv);
 	}
-	apply_ops(b.tr_, b.ops_);
+	apply_ops(b.tr_, b, b.ops_, b.ranges_);
 	b.f_ = fdb_transaction_commit(b.tr_);
 }
 
@@ -194,13 +206,14 @@ bool FdbLayer::finish(BlockTxn &b) {
 			check(e2, "commit");
 			break;
 		}
-		apply_ops(b.tr_, b.ops_);
+		apply_ops(b.tr_, b, b.ops_, b.ranges_);
 		b.f_ = fdb_transaction_commit(b.tr_);
 	}
 	fdb_transaction_destroy(b.tr_);
 	b.tr_ = nullptr;
 	rows += b.ops_.size();
 	b.ops_.clear();
+	b.ranges_.clear();
 	commits++;
 	if (!ok) failures++;
 	return ok;
