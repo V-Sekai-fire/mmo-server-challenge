@@ -115,7 +115,7 @@ Steps, in order:
 
 | Technology | Role | Source | State | Validated |
 | --- | --- | --- | --- | --- |
-| FoundationDB 8.0.1, stock (`apple/foundationdb`): Apple's release `.deb`s, unpacked by `flake.nix` | `run.sh` starts the run's own `fdbserver` (memory engine, one process) as the user | 6005, round 1 L1 | In the tree | ✅ |
+| FoundationDB 8.0.1, stock (`apple/foundationdb`): Apple's release `.deb`s, unpacked by `flake.nix` | `run.sh` starts the run's own `fdbserver` (`ssd-rocksdb-v1` engine, one process) as the user | 6005, round 1 L1 | In the tree | ✅ |
 | One FDB transaction a block, blocks of one colour at one read version | The tick's changed rows; frames go out after the last commit. Every written key is also a read-conflict range, added before the writes, so two blocks of one colour that share a row conflict | 6003, round 1 L2 | In the tree (200 players; not measured above) | ✅ |
 | FDB C ABI (`fdb_c.h`, `libfdb_c`) | The host's only link to FDB, at the library's own maximum API version (800) | 6005, 6010, round 1 L3 | In the tree | ✅ |
 | fdbserver simulation | Deterministic local testing | 6005 | Planned | |
