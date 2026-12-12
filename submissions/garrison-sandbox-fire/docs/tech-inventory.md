@@ -1,13 +1,9 @@
 # Technology inventory
 
-Every piece of technology Garrison plans to use, where the plan for it is
-written, and its state on 2026-12-11. The sources are `docs/DESIGN.md`,
+Every piece of technology that runs on the official box during a run, where
+the plan for it is written, and its state on 2026-12-11. The sources are `docs/DESIGN.md`,
 RFD66606-6001 to 6006, `docs/todo.md`, the spikes in `docs/spike/` and the
 open spike 6010 (PR #2).
-
-The codec (6002): the source is vsrel ground facts; hard parts come from
-solidcraft, soft parts are cages refined by OpenSubdiv; one glTF 2.1 file is
-the archive and the shipped asset.
 
 State:
 
@@ -34,9 +30,6 @@ when nothing has checked it.
   on this repository's pull requests.
 
 Removed items and open work are task lists under [Work](#work).
-
-The art the game needs, model by model, is in
-[`art-inventory.md`](art-inventory.md).
 
 Zones of control (AGENTS.md): Garrison controls `web/` and the server. The bots
 and the challenge's harness are the challenge's. In the two zones Rust and Node
@@ -87,6 +80,11 @@ Steps, in order:
   because the layer cannot run without the install.
 - [ ] 3. Then the planned rows, one a step, in an order written here before
   each starts.
+
+This inventory holds only what runs on the official box during a run: the
+scaling equation (the server, its layers, FoundationDB, the network). Assets,
+the codec that bakes them and the client's art pipeline are not part of it and
+live in [`asset-inventory.md`](asset-inventory.md).
 
 ## Targets: top 5 of Most Players
 
@@ -181,8 +179,6 @@ and grow only when a level passes 8 of 8 seeds):
 | hidama-flowrv | Deterministic RV64GC interpreter for guests; `IIoDriver` seam | 6005, 6010 | Upstream (vendored in hidama-netphysd) | ✅ |
 | hidama-island | Netphys layer (key inventory) | 6003 | Upstream (vendored in hidama-netphysd) | ✅ |
 | hidama-logic-store | NetphysTxn concept, tuple codec, `Sha256.h` | 6003 | Upstream (vendored in hidama-netphysd) | ✅ |
-| hidama-logic-language (vsrel/vsirel, KanrenSlang) | Relational logic guest: the codec library (6002); a resident vsirel host over FDB | 6002, 6005, spike 6010 | Upstream (host not written) | ✅ |
-| MuJoCo resident guest (`mjc_world_guest.elf`) | The physics guest `netphysd` already serves | spike 6010 | Upstream (hidama-netphysd) | ✅ |
 | AVBD physics built native (interactor-avbd-guest's native host, not the FlowRV guest) | The physics layer's solver on the box: compiled C++ and Lean, no interpreter and no JIT | operator, 2026-12-11 | Planned | |
 | sealNetphysd check | `netphysd` closure has no fdbserver internals | 6005 | Planned | |
 
@@ -194,31 +190,12 @@ Plain UDP, the frozen-core wire: the only transport into the server.
 | --- | --- | --- | --- | --- |
 | UDP, ports `PORT..PORT+15` | The server's only transport: the FDB layer binds them; bots and the bridge connect | 6003, challenge `docs/CORE.md` | In the tree (Tidepool's server) | ✅ |
 
-## Asset codec
-
-| Technology | Role | Source | State | Validated |
-| --- | --- | --- | --- | --- |
-| vsrel ground facts | The source a player edits (character, prop), stored as `edb` rows | 6002 | Planned | |
-| vsrel codec library | Fixed rules: check the facts, derive the rest, answer the part list | 6002 | Planned | |
-| solidcraft (`interactor-solidcraft-guest`, RV64GC) | Hard parts: CAD solids tessellated to triangles | 6002, 6005 | Planned (guest exposes 4 kinds) | |
-| glTF 2.1 (Khronos draft, not ratified) | Archive and shipped asset: one node a part, triangles for each | 6002 | Planned | |
-| OpenSubdiv v3.8.0 (CPU `Far`, `Bfr`) | Refines soft-part Catmull-Clark cages at bake time; interpolates skin weights | 6002, 6005 | Planned | |
-| Lottie | Vector materials and the ability sigil badge | 6001, 6002 | Planned | |
-| basis_universal (KTX2) | Every raster texture | 6002 | Planned | |
-| sha256 content ids | Source (canonical facts), library, dist, lottie and bake ids stored in FDB | 6002 | Planned | |
-| int64 micrometre positions | Global range in the codec and client | 6002, 6006 | Planned | |
-
 ## Client
 
 | Technology | Role | Source | State | Validated |
 | --- | --- | --- | --- | --- |
 | Plain JS canvas client (`web/`) | Tidepool's browser client | `web/` | In the tree | |
 | `crates/bridge` (WebSocket `/ws` to UDP), hosted by the challenge | The challenge's browser path: serves `web/`, proxies WebSocket frames to the FDB layer's UDP | 6006, challenge README | In the tree (Tidepool) | |
-| Animated Lottie art | Every piece of 2D art: units, vehicles, the Remnant, buildings, POI, sigils, HUD | 6006 | Planned | |
-| ThorVG webcanvas (MIT, WebAssembly) | Draws the Lottie art; a frame cache blits each (animation, frame) once drawn | 6006 | Planned (hidama-logic-language's diagrams page uses it) | |
-| vsrel runtime in the page (Lean, slangc C++, Emscripten) | Picks each unit's animation and frame from its state and the tick | 6006 | Planned | |
-| Emscripten | Builds the vsrel runtime to WebAssembly in `build.sh` | 6006 | Planned | |
-| Vehicle Lottie animations | Client-side bank, climb and glide for flight, chosen from the 2D heading | 6003, 6004, 6006 | Planned (`todo.md`: restore flight sim) | |
 
 ## Contracts, build and docs
 
@@ -246,6 +223,9 @@ Plain UDP, the frozen-core wire: the only transport into the server.
 
 - [x] Remove asmjit (vetoed, operator 2026-12-11): AVBD is built native
   instead of JIT-compiling the FlowRV guest.
+- [x] Remove MuJoCo (operator, 2026-12-12): the physics layer is AVBD built
+  native; netphysd's MuJoCo resident guest (`mjc_world_guest.elf`) is not
+  used.
 
 ### Archived for salvage
 
@@ -280,8 +260,3 @@ Archived until further notice; kept so their parts can be salvaged.
 - [ ] One commit of every player row a tick passes at 1,000 players and fails
   at 5,000 (p99 33 to 37 ms): raise the limit (round 2 candidates in
   `CHANGELOG.md`).
-- [ ] glTF 2.1 is a draft; it can change before the 2026-12-26 deadline.
-- [ ] The codec (6002) bakes glTF 2.1 meshes and the browser client draws
-  animated Lottie: decide how a character's facts become its Lottie art, and
-  what, if anything, draws the glTF.
-- [ ] WebXR: decide whether the browser client needs a headset mode.

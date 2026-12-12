@@ -106,7 +106,6 @@ class World : public NetHandler {
 	std::vector<bool> changed_;
 	std::vector<std::optional<Player>> players_;
 	std::vector<View> views_;
-	std::vector<std::array<uint8_t, 32>> rows_; // last row committed to FDB
 	std::vector<bool> row_new_;
 	std::vector<uint32_t> gone_; // ids to clear in FDB this tick
 	std::vector<size_t> free_;

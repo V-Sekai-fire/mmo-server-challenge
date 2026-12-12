@@ -71,7 +71,7 @@ void World::add_player(Session *s, const std::string &name) {
 		bob_.push_back({0, 0}), next_event_.push_back(NONE), move_seq_.push_back(0), names_.emplace_back();
 		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({0, 0}), chat_idx_.push_back(NONE);
 		recs_.push_back({}), changed_.push_back(false), players_.emplace_back(), views_.emplace_back();
-		rows_.push_back({}), row_new_.push_back(false);
+		row_new_.push_back(false);
 	}
 	uint32_t id = next_id_++;
 	double x = 0, y = 0;
@@ -768,6 +768,8 @@ void World::run_block(size_t b) {
 	};
 	static_assert(sizeof(Row) == 32);
 	BlockTxn &t = txns_[b];
+	std::string packed;
+	packed.reserve((block_start_[b + 1] - block_start_[b]) * 36);
 	for (size_t j = block_start_[b]; j < block_start_[b + 1]; j++) {
 		size_t i = (uint32_t)bkeys_[j];
 		auto [dx, dy] = dirs_[i];
@@ -781,14 +783,17 @@ void World::run_block(size_t b) {
 		prev_states_[i] = states_[i];
 		const Player &p = *players_[i];
 		Row r{xs_[i], ys_[i], layers_[i], states_[i], boat_lv_[i], 0, move_seq_[i], p.use_total, p.cents};
-		std::array<uint8_t, 32> row;
-		std::memcpy(row.data(), &r, 32);
+		packed.append((const char *)&ids_[i], 4);
+		packed.append((const char *)&r, 32);
 		if (row_new_[i]) {
 			t.set_name(ids_[i], names_[i]);
 			row_new_[i] = false;
-		} else if (row == rows_[i]) continue;
-		rows_[i] = row;
-		t.set_player(ids_[i], row.data(), 32);
+		}
+	}
+	// the block's rows as one value, and its cells as one conflict range
+	if (block_start_[b] < block_start_[b + 1]) {
+		t.set_block((uint32_t)b, std::move(packed));
+		t.guard_cells((uint32_t)(bkeys_[block_start_[b]] >> 32), (uint32_t)(bkeys_[block_start_[b + 1] - 1] >> 32));
 	}
 	if (plant_) {
 		uint8_t one = 1;
@@ -806,7 +811,8 @@ void World::run_block(size_t b) {
 void World::commit_start() {
 	colour_blocks();
 	BlockTxn &w = txns_[(size_t)blocks_used];
-	for (uint32_t id : gone_) w.clear_player(id);
+	for (uint32_t id : gone_) w.clear_name(id);
+	w.clear_blocks_from((uint32_t)blocks_used); // blocks not cut this tick
 	gone_.clear();
 	uint8_t t[20];
 	std::memcpy(t, &tick, 4);
