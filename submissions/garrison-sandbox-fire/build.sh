@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Submission contract: build everything needed to run the server.
-# Runs as a normal user from inside the entry's folder, with a 10-minute limit.
-# Works from entry/ (builds the repo's Tidepool) and when copied into a
-# submission folder that holds its own Cargo workspace (a fork of Tidepool).
+# Submission contract: builds the server from source as a normal user (10-minute limit).
+# The toolchain is the flake's devshell, realised by install.sh.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$HERE"
-while [ ! -f "$ROOT/crates/server/Cargo.toml" ]; do
-  [ "$ROOT" = / ] && { echo "build.sh: no crates/server/Cargo.toml in $HERE or above it" >&2; exit 1; }
-  ROOT="$(dirname "$ROOT")"
-done
-cd "$ROOT"
-cargo build --release -p tide-server
+ENV=/opt/garrison/devshell.sh
+[ -f "$ENV" ] || { echo "build.sh: $ENV is missing; run install.sh as root first" >&2; exit 1; }
+set +u
+# shellcheck disable=SC1090
+source "$ENV"
+set -u
+cd "$HERE"
+mkdir -p build
+c++ -std=c++20 -O2 -ffp-contract=off -Wall -o build/garrison-server server/src/*.cpp -lfdb_c -lpthread

@@ -4,9 +4,12 @@
 
 Garrison, an entry to the MMO Server Challenge
 ([arjaythedev/mmo-server-challenge](https://github.com/arjaythedev/mmo-server-challenge)).
-It is a fork of the challenge's reference entry, Tidepool. Today `crates/`,
-`web/`, `data/`, `ops/`, `tools/`, `terrain.txt` and the four scripts are
-Tidepool byte for byte. Garrison itself is still a design, in `docs/`:
+It is a fork of the challenge's reference entry, Tidepool. The server is
+`server/` (C++): Tidepool's game as a FoundationDB layer on the challenge's UDP
+ports (RFD66606-6003). `web/`, `data/`, `ops/`, `tools/` and `terrain.txt` are
+Tidepool's; `crates/` keeps only the challenge's harness (`tide-bot`,
+`crates/bridge` and their `crates/common`). Garrison's game is still a design,
+in `docs/`:
 
 - `docs/DESIGN.md`: the game (a co-op garrison: the fortress, the Port, the
   Remnant, the POI) on the six primitives MOVE, USE, LAYER (frozen core) and
@@ -39,9 +42,10 @@ for baking: a build-time bake tool may use them, nothing that runs may.
 The challenge README and `docs/CORE.md` there are the rules (v1, frozen). The
 ones a change here can break:
 
-- The folder is self-contained. CI runs every script from inside it. `build.sh`
-  and `run.sh` find `crates/server/Cargo.toml` by walking up from the folder, so
-  the workspace stays here.
+- The folder is self-contained. CI runs every script from inside it.
+  `install.sh` realises the Nix devshell of `flake.nix` (g++, FoundationDB
+  8.0.1 from Apple's release packages) and writes its environment to
+  `/opt/garrison/devshell.sh`; `build.sh` and `run.sh` source it.
 - `install.sh` runs once as root on a clean Ubuntu 24.04 box. `build.sh` runs as
   a normal user, with network access and a 10-minute limit. `run.sh` runs in the
   foreground with `PORT` (default 7000) and `HOTSPOT_SEED`, binds UDP
@@ -61,20 +65,24 @@ requests, so a push to the fork's main runs the Tidepool job alone. Run the
 check locally before a PR:
 
 ```sh
-cargo build --release
+sudo bash install.sh   # once
+bash build.sh
 PORT=7400 HOTSPOT_SEED=42 bash run.sh &
+cargo build --release -p tide-bot
 ./target/release/tide-bot --port 7400 --ports 16 --seed 42 \
   --mode check --terrain terrain.txt
 ```
 
-Last measured on 2026-12-11: 25 of 25 core checks, 200 players for 120 s, on a
-desk, not the official box. CI runs the same check in a clean `ubuntu:24.04`
-container after `install.sh` and `build.sh`.
+Last measured on 2026-12-11: 25 of 25 core checks, 200 players for 120 s, in a
+clean `ubuntu:24.04` container on a desk (`install.sh` 30 s, `build.sh` 16 s),
+`run.sh` pinned to 8 cores; not the official box. CI runs the same check after
+`install.sh` and `build.sh`.
 
 ### Generated files
 
-- `Cargo.lock`: written by cargo.
-- `target/`: build output, ignored.
+- `Cargo.lock`: written by cargo (the harness crates).
+- `flake.lock`: written by `nix flake lock`.
+- `target/`, `build/`: build output, ignored.
 
 ### Writing
 

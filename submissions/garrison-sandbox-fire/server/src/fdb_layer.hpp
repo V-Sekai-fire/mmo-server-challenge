@@ -1,0 +1,76 @@
+// The FoundationDB layer (RFD66606-6003): the world's rows live in FDB under the
+// tuple subspace ("tidepool"). A tick is a set of block transactions: each block
+// of players (a contiguous run of the spatial grid) sets its changed rows in its
+// own strict-serializable transaction, built and committed on its own core.
+// Blocks of one colour commit at the same time; every key a block writes is
+// also a read-conflict range, so if two blocks of one colour ever touch the
+// same row FDB refuses one of them (not_committed): the colouring is checked by
+// FDB itself. Colours commit one after another; the tick's frames go out only
+// after every block has committed.
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+struct FDB_database;
+struct FDB_transaction;
+struct FDB_future;
+
+class FdbLayer;
+
+class BlockTxn {
+  public:
+	void set_player(uint32_t id, const uint8_t *row, size_t n);
+	void set_name(uint32_t id, const std::string &name);
+	void clear_player(uint32_t id);
+	void set_tick(const uint8_t *row, size_t n);
+	bool empty() const { return ops_.empty(); }
+	size_t size() const { return ops_.size(); }
+	void clear() { ops_.clear(); }
+
+	struct Op {
+		bool clear;
+		std::string key, val;
+	};
+
+  private:
+	friend class FdbLayer;
+	std::vector<Op> ops_;
+	FDB_transaction *tr_ = nullptr;
+	FDB_future *f_ = nullptr;
+	int attempts_ = 0;
+};
+
+class FdbLayer {
+  public:
+	// Selects the library's own maximum API version, starts the network thread
+	// and opens the cluster file ("" = the default cluster file).
+	bool open(const std::string &cluster_file);
+	// Clear the subspace: each run starts a fresh world at tick 0.
+	bool reset();
+	// Commit a tick-sized load (256 rows) every 50 ms until min_s have passed and
+	// the last `streak` commits each took under max_ms, or until max_s; then
+	// clear it. A fresh cluster's one-off stalls happen here, not in play.
+	struct Warm {
+		double secs, worst_ms;
+		int commits;
+		bool settled;
+	};
+	Warm warm(double min_s, double max_s, int streak, double max_ms);
+	// The snapshot a colour's blocks all read: one read version for the colour
+	// (taken after the previous colour committed). With it, two blocks of one
+	// colour that write the same row always conflict, whatever their timing.
+	int64_t read_version();
+	// Commit a block at read version rv (callable from the worker that built the
+	// block); finish waits for it, retrying on a retryable error.
+	void start(BlockTxn &b, int64_t rv);
+	bool finish(BlockTxn &b); // false: given up after retries
+	std::atomic<uint64_t> commits{0}, failures{0}, rows{0}, colour_conflicts{0};
+
+  private:
+	FDB_database *db_ = nullptr;
+};
+
+// The tuple encoding of ("tidepool", kind, id) and ("tidepool", kind).
+std::string tuple_key(const char *kind, int64_t id = -1);
