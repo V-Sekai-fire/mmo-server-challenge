@@ -113,11 +113,12 @@ minimum targets for Garrison, written before any run that measures them:
   This is absolute: no score counts without it. AVBD's multiple-world
   (multi-island) code is broken for this in the cube test today, so physics
   runs as one world until that is fixed.
-- [ ] **T1 score**: a 5-minute hold of at least 20,000 players (today's #2;
-  the cutoff for #5 is 14,000 and rising), 22,000 to keep a margin.
-- [ ] **T2 bytes**: at most 55,000 bytes per player per second at the hold
+- [ ] **T1 score**: a 5-minute hold of at least 25,000 players. Upstream's
+  #1 holds 22,000, and a competitor reported 25,000 (unofficial, by DM,
+  2026-12-12); the cutoff for #5 is 14,000 and rising.
+- [ ] **T2 bytes**: at most 50,000 bytes per player per second at the hold
   count. 12.5 Gbps is 1.56 GB/s; Hell Casino exceeded the NIC allowance at
-  23,000 x 66.5 KB = 1.53 GB/s. At 55 KB, 22,000 players use 1.21 GB/s (78%).
+  23,000 x 66.5 KB = 1.53 GB/s. At 50 KB, 25,000 players use 1.25 GB/s (80%).
 - [ ] **T3 tick**: hold tick p99 at most 40 ms (the rule is 100 ms; the
   leaders hold 23 to 34 ms, and p99 breaks ties).
 - [ ] **T4 cores**: the game layer, the physics layer and `fdbserver` share

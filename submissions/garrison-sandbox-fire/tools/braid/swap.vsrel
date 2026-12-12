@@ -1,0 +1,47 @@
+// Policy A on a swap: one player a->b and one b->a in the same tick.
+relation selecto(x, l, rest):
+  conde
+  | [x, & rest] == l
+  | fresh (h, t, r):
+      [h, & t] == l
+      [h, & r] == rest
+      selecto(x, t, r)
+
+relation perm(l, p):
+  conde
+  | l == []
+    p == []
+  | fresh (x, rest, pr):
+      selecto(x, l, rest)
+      [x, & pr] == p
+      perm(rest, pr)
+
+relation member(x, l):
+  conde
+  | fresh (r):
+      [x, & r] == l
+  | fresh (h, r):
+      [h, & r] == l
+      member(x, r)
+
+relation before(x, y, l):
+  conde
+  | fresh (r):
+      [x, & r] == l
+      member(y, r)
+  | fresh (h, r):
+      [h, & r] == l
+      before(x, y, r)
+
+// Policy A: every crossing's destination block commits before its source block.
+relation dst_first(hs, order):
+  conde
+  | hs == []
+  | fresh (s, d, rest):
+      [[s, d], & rest] == hs
+      before(d, s, order)
+      dst_first(rest, order)
+
+run (q):
+  perm([#'a, #'b, #'c], q)
+  dst_first([[#'a, #'b], [#'b, #'a]], q)

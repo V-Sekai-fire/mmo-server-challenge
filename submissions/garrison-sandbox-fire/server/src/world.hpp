@@ -70,6 +70,14 @@ class World : public NetHandler {
 	double sim_ms = 0, fdb_ms = 0, fan_ms = 0;
 	uint64_t bytes = 0;
 	int colours = 1, blocks_used = 0;
+	int audit_ = 0; // read the blocks back every audit_ ticks (0 = off)
+	uint64_t audited = 0, audit_mismatch = 0, audit_unread = 0, skipped_ticks = 0;
+	bool send_on_failure_ = false; // planted lane: the old, less strict behaviour
+	bool early_release_ = false; // planted lane: a source drops a crossing player without waiting for its destination
+	// The braid: players crossing between blocks this tick, the copies sources
+	// kept until their destination was confirmed, and the --audit's world check
+	// (a confirmed player missing from FDB, or FDB's newest copy not the confirmed one).
+	uint64_t crossings = 0, kept = 0, released = 0, audit_lost = 0, audit_stale = 0;
 
   private:
 	Udp &udp_;
@@ -78,6 +86,22 @@ class World : public NetHandler {
 	int blocks_, reach_;
 	int64_t colour_rv_ = -1;
 	std::vector<size_t> in_flight_; // the last colour's blocks, committing during build_views
+	bool commit_ok_ = true; // every earlier colour of this tick committed
+	std::vector<std::string> last_packed_; // each block's last committed rows, for --audit
+	// The braid (interactor-avbd-guest's contacts, ported). A player's home is
+	// the block whose committed FDB value holds its newest confirmed row
+	// (home_rec_, stamped with its tick); -1 before its first commit. A player
+	// whose block this tick is not its home is a crossing: a contact between
+	// the two blocks, which therefore get different colours. Blocks commit in
+	// (colour, index) order, so when the source packs, it knows whether an
+	// earlier-coloured destination committed: then it releases the player,
+	// else it keeps the confirmed copy (FDB may hold two copies; the newer
+	// stamp wins, and none is ever missing). After the commits, the dual step
+	// moves each confirmed player's home.
+	std::vector<int> home_, cur_, block_ok_;
+	std::vector<std::array<uint8_t, 40>> home_rec_, pend_rec_; // confirmed, and written this tick
+	std::vector<std::vector<uint32_t>> held_; // per block: crossing players whose home it is
+	int blocks_total_ = 0; // blocks written this tick: the cut ones, and any still homing a player
 	bool plant_;
 	std::vector<uint64_t> bkeys_; // the tick's blocks: players sorted by cell before they move
 	std::vector<BlockTxn> txns_;
@@ -166,7 +190,7 @@ class World : public NetHandler {
 	void run_block(size_t b);
 	void encode_and_grid();
 	void commit_start();
-	void commit_finish();
+	bool commit_finish();
 	void build_views();
 	void send_views();
 	void build_view(size_t v, Scratch &sc);

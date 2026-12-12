@@ -1,0 +1,127 @@
+# Garrison's own runs of the challenge's checks (upstream's tide-bot, read-only):
+# the conformance gate on 8 seeds in parallel (frontier learning: a flaky gate
+# shows as a rate), and a manual ramp. The server and the bots share one
+# 4-vCPU runner, so the ramp is a regression number, not an official score.
+name: Conformance and ramp
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ramp:
+        description: also run the ramp
+        type: boolean
+        default: true
+      start:
+        description: ramp first step (players)
+        default: "1000"
+      step:
+        description: ramp players added a step
+        default: "1000"
+      max:
+        description: ramp stops after this many players
+        default: "10000"
+
+permissions:
+  contents: read
+
+env:
+  HARNESS_REF: main # arjaythedev/mmo-server-challenge
+
+jobs:
+  tide-bot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: arjaythedev/mmo-server-challenge
+          ref: ${{ env.HARNESS_REF }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p tide-bot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tide-bot
+          path: target/release/tide-bot
+
+  gate:
+    needs: tide-bot
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v4
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: run.sh and the conformance check (200 players, 120 s)
+        run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" "${{ matrix.seed }}" check
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-seed-${{ matrix.seed }}
+          path: out/
+
+  ramp:
+    needs: tide-bot
+    if: github.event_name == 'workflow_dispatch' && inputs.ramp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v4
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: run.sh and the ramp
+        env:
+          RAMP_ARGS: --start ${{ inputs.start }} --step ${{ inputs.step }} --max ${{ inputs.max }}
+        run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" 42 ramp
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ramp
+          path: out/
+
+  # The fault lanes (tools/lanes): control and gold are gates; planted and
+  # release are planted defects the audit must catch; fuzz explores.
+  lanes:
+    needs: tide-bot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v4
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: The fault lanes
+        run: chmod +x bot/tide-bot && bash entry/tools/lanes/lanes.sh entry bot/tide-bot
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lanes
+          path: out/lanes/
+
+  # The braid's commit order, searched with vsrel (tools/braid).
+  braid:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: bash tools/braid/build.sh "$RUNNER_TEMP/vsrel"
+      - run: bash tools/braid/check.sh "$RUNNER_TEMP/vsrel"
