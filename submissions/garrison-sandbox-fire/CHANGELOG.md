@@ -7,6 +7,21 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## The gate every tick level needs: not conformant at 200 players (2026-12-13)
+
+Every level of `docs/tick-frontier.md` counts as a success only if conformance still passes 25 of 25. Measured on
+the desk: main at 6d54440 through `run.sh` itself (its own FoundationDB, 4 fdbservers on CPUs 8-11, tick threads on
+0-3, as on the box's 4 cores), `tide-bot --mode check` on CPUs 4-7,12-15, loopback: **22 of 25, not conformant**.
+Failed: tick timing (jitter p95 53 ms, limit 50), missed ticks 9.33% (limit 0.5%), USE answered in 2 ticks (50 of
+3,425 late). Held runs at 200 players agree (missed 10-15%). What it is not: lost datagrams (the kernel's UDP
+counters over a run: 234,012 in, 233,712 out, no receive or send buffer errors), late server ticks (`late 0`,
+`skipped 0`, worst tick 18-31 ms), or reordering (a TICK_END not after the last is a bot violation; 0). The server
+writes one TICK_END a viewer a tick (`build_view_node` has no early return) and sends one datagram a player a tick
+(4,000 a second), yet the bots' tick numbers skip about 1 in 10. A second `run.sh` (8 fdbservers in all, 4 on the
+bots' CPUs) made it worse (14.7%), so the desk's load moves it but is not the cause. On 2026-12-11 the entry passed
+25 of 25 at 200 players: the next step is a bisect from that commit with the check as the judge, not more counters.
+Until it passes, no level can be kept.
+
 ## Tick level 1, part 1: measured on loopback, a miss (2026-12-13)
 
 Run: this branch's server (run.sh's flags: `--frames-wait 0 --fdb-budget-ms 20 --history-vis 3`) on UDP 7400
