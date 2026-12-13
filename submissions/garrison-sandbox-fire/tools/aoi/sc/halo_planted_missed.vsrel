@@ -1,0 +1,9 @@
+// Planted: the halo box not grown (expect misses).
+run (q):
+  fresh (t, region, bx, c, d):
+    tmpl(t)
+    regions(t, region, bx)
+    member(c, region)
+    near(c, d, [#'u])
+    outside(d, bx)
+    q == [region, d]
