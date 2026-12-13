@@ -7,6 +7,19 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Tick level 1, part 1: a records counter (written before the run, 2026-12-13)
+
+Level: level 1 of `docs/tick-frontier.md` needs a count of STATE records
+delivered before any other level can be measured. The server now counts the
+records the packer takes in (`NetStats::state_records`: a STATE frame's records,
+whether it fits a datagram whole or is split) and the tick line prints them as
+`records N/s (S% of bytes)`, S being 13 bytes a record over the bytes sent.
+Success, fixed now: on loopback, `run.sh` on the desk with 200 held bots for 60
+s, the counter is non-zero and S is within 5% of 100 (the level's rule: the
+counter matches bytes sent / 13). A miss is recorded with the measured S and
+what the other bytes are. Not this part: the wire (#23's network namespace on a
+USB NIC needs root, outside this session's sandbox), so the level stays open.
+
 ## Tick inventory: the steps pre-registered as levels (2026-12-13)
 
 Level: each step of `docs/tick-inventory.md`, written as a frontier level
