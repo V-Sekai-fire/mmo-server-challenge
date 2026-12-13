@@ -7,8 +7,8 @@
 # which keeps the world's rows in it. The cluster's files go to /dev/shm (memory,
 # as the rules ask) when it has at least 1 GiB free, as on the official box;
 # a container's 64 MB /dev/shm is too small (Ratekeeper throttles every
-# transaction to 0 there), so CI's container uses /tmp. SQLite grows its files
-# in 1 MB chunks, not 100 MB.
+# transaction to 0 there), so CI's container uses /tmp.
+
 set -euo pipefail
 T0="$(date +%s.%N)" # the 30 s to answer HELLO count from here
 HERE="$(cd "$(dirname "$0")" && pwd)"
