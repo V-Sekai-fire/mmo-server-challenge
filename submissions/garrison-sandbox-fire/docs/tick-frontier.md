@@ -33,24 +33,63 @@ kept yet.
 ## The levels
 
 Expected is GA's CPU after the step, cumulative, from the fixed point (the
-desk's shares); a result is read against it.
+desk's shares); a result is read against it. A level is checked when it is
+kept; a row inside it is checked when it is done.
 
-| Level | Rows | Success, besides the shared rule | Expected |
-| --: | --- | --- | --: |
-| 1 | #23 over the wire, records counter | a measurement: the counter matches bytes sent / 13 within 5%; the bots' receive no longer appears inside `sendmmsg` | rebases the rest |
-| 2 | #12 block, not spin | the pool bucket falls | 89.5% |
-| 3 | #2 write into the datagram, #3 no allocation | emit and send_tick fall; no allocation in `send_tick` (BPF `malloc` count) | 78.6% |
-| 4 | #1 row gather, #8 bit-diff, #10 AVX2 masks | the AOI walk falls; view work a record within 4x of HC's 2.2 ns | 61.9% |
-| 5 | #13 sender threads, #5 batches | tick wall time falls (the server's fan_ms); CPU not worse | 61.3% |
-| 6 | #24-#27 the leaders' rest | the AOI walk and send_tick fall | 55.2% |
-| 7 | #28 paced receive, #29 FDB changed rows | receive and FDB fall; HC measured a reader thread slower, so a tie drops #28 | 50.1% |
-| 8 | #4 connected sockets, #7 no checksum | the kernel send falls | 47.1% |
-| 9 | #19 PPS allowance on a c6in | a measurement, needs the owner's approval: `pps_allowance_exceeded` logged at each ramp step | the ceiling |
+- [ ] **Level 1**, a measurement; expected: rebases the rest.
+  Success: the records counter matches bytes sent / 13 within 5%, and the
+  bots' receive no longer appears inside `sendmmsg`.
+  - [ ] #23 profile over the wire, with a records counter
+- [ ] **Level 2**; expected 89.5%. Success: the pool bucket falls.
+  - [ ] #12 block, not spin
+- [ ] **Level 3**; expected 78.6%. Success: emit and send_tick fall; no
+  allocation in `send_tick` (BPF `malloc` count).
+  - [ ] #2 write into the datagram
+  - [ ] #3 no allocation
+- [ ] **Level 4**; expected 61.9%. Success: the AOI walk falls; view work a
+  record within 4x of HC's 2.2 ns.
+  - [ ] #1 row gather
+  - [ ] #8 bit-diff
+  - [x] #10 AVX2 masks: the build flags (#84)
+- [ ] **Level 5**; expected 61.3%. Success: tick wall time falls (the
+  server's fan_ms); CPU not worse.
+  - [ ] #13 sender threads
+  - [ ] #5 batches
+- [ ] **Level 6**; expected 55.2%. Success: the AOI walk and send_tick fall.
+  - [ ] #24-#27 the leaders' rest
+- [ ] **Level 7**; expected 50.1%. Success: receive and FDB fall; HC measured
+  a reader thread slower, so a tie drops #28.
+  - [ ] #28 paced receive
+  - [ ] #29 FDB changed rows
+- [ ] **Level 8**; expected 47.1%. Success: the kernel send falls.
+  - [ ] #4 connected sockets
+  - [ ] #7 no checksum
+- [ ] **Level 9**, a measurement, needs the owner's approval; expected: the
+  ceiling. Success: `pps_allowance_exceeded` logged at each ramp step.
+  - [ ] #19 PPS allowance on a c6in
 
 ## Not decided yet
 
-- Level 1 must run first: every metric after it needs its records counter, and
+- [ ] Run level 1 first: every metric after it needs its records counter, and
   its shares replace the desk's loopback shares the expected column uses.
-- Whether one level holds two or four rows (levels 3, 4, 6, 7, 8): if a level
-  wins, each row is then judged alone against it, so a row that adds nothing
-  is dropped (the simpler build).
+- [ ] Decide whether one level holds two or four rows (levels 3, 4, 6, 7, 8):
+  if a level wins, each row is then judged alone against it, so a row that
+  adds nothing is dropped (the simpler build).
+
+## Tombstones
+
+Rows that will not become levels, with the reason; a tombstone is checked and
+struck out. The rest of the off-path rows are in
+[the off-path inventory](tick-inventory-off-path.md).
+
+- [x] ~~#1 shared per-cell STATE blocks~~: Hell Casino measured tile grouping
+  slower (36-38 ms against 34.25); level 4's row gather replaces it.
+- [x] ~~#14 fewer bytes a record~~: the format is fixed by the harness; far
+  rows already go every 4th tick.
+- [x] ~~#16 qdisc `noqueue`, XPS/RPS~~: set by `tc` or sysfs, not a sysctl.
+- [x] ~~#20 byte queue limits or a shorter Tx queue~~: set by sysfs or
+  `ethtool`, not a sysctl.
+- [x] ~~#22 more ENA queues~~: c6in.2xlarge already has its maximum, 8.
+- [x] ~~#17 kernel bypass (AF_XDP, DPDK)~~: against the rules.
+- [x] ~~#18 skip or merge ticks to a player~~: near records are 20 Hz by the
+  rules.
