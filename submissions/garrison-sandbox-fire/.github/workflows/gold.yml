@@ -1,0 +1,66 @@
+name: Gold
+
+# The gold check (tools/gold) on every merge to main and by hand: the 200-player
+# run captured, every pair on every tick checked with vsrel; planted hides 1 in
+# 2,000 pairs and must fail. Each mode takes about 25 minutes, so pull requests
+# do not run it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  HARNESS_REF: main # arjaythedev/mmo-server-challenge
+
+jobs:
+  tide-bot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: arjaythedev/mmo-server-challenge
+          ref: ${{ env.HARNESS_REF }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p tide-bot
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tide-bot
+          path: target/release/tide-bot
+
+  # The gold check (tools/gold): the 200-player run captured, every pair on
+  # every tick checked with vsrel. planted hides 1 in 2,000 pairs and must fail.
+  gold:
+    needs: tide-bot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, planted]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: vsrel
+        run: bash entry/tools/braid/build.sh "$RUNNER_TEMP/vsrel"
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: The captured run and the gold check
+        run: bash entry/tools/gold/ci.sh "$GITHUB_WORKSPACE/entry" "$RUNNER_TEMP/vsrel" 1 ${{ matrix.mode }}
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gold-${{ matrix.mode }}
+          path: out/

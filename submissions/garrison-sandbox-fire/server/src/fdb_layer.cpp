@@ -29,10 +29,9 @@ static void put_int(std::string &k, int64_t v) {
 	for (int i = n - 1; i >= 0; i--) k += (char)b[i];
 }
 
-static void wait(FDBFuture *f) {
-	if (fdb_future_block_until_ready(f)) {
-	}
-}
+// Block until f is ready. The wait itself rarely fails; when it does, say so
+// (the future's own error is still read by the caller).
+static void wait(FDBFuture *f) { check(fdb_future_block_until_ready(f), "block_until_ready"); }
 static void set_timeout(FDBTransaction *tr, int64_t ms) {
 	if (fdb_transaction_set_option(tr, FDB_TR_OPTION_TIMEOUT, (const uint8_t *)&ms, 8)) {
 	}
@@ -108,17 +107,35 @@ bool FdbLayer::reset() {
 	std::string b;
 	put_str(b, "tidepool");
 	std::string e = b + '\xff';
-	FDBTransaction *tr;
-	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
-	int64_t timeout = 10000;
-	set_timeout(tr, timeout);
-	fdb_transaction_clear_range(tr, (const uint8_t *)b.data(), (int)b.size(), (const uint8_t *)e.data(), (int)e.size());
-	FDBFuture *f = fdb_transaction_commit(tr);
-	wait(f);
-	bool ok = check(fdb_future_get_error(f), "reset");
-	fdb_future_destroy(f);
-	fdb_transaction_destroy(tr);
-	return ok;
+	// FDB's retry loop inside a 10 s timeout, and a fresh transaction when that
+	// timeout fires: under buggify a set timeout can fire early, and a retryable
+	// error (proxy memory limit) must not stop the server before it starts. Ten
+	// timeouts in a row means the cluster is not there.
+	for (int attempt = 0; attempt < 10; attempt++) {
+		FDBTransaction *tr;
+		if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
+		int64_t timeout = 10000;
+		set_timeout(tr, timeout);
+		fdb_error_t last = 0;
+		for (;;) {
+			fdb_transaction_clear_range(tr, (const uint8_t *)b.data(), (int)b.size(), (const uint8_t *)e.data(), (int)e.size());
+			FDBFuture *f = fdb_transaction_commit(tr);
+			wait(f);
+			fdb_error_t err = fdb_future_get_error(f);
+			fdb_future_destroy(f);
+			if (!err) break;
+			FDBFuture *r = fdb_transaction_on_error(tr, err);
+			wait(r);
+			last = fdb_future_get_error(r);
+			fdb_future_destroy(r);
+			if (last) break;
+		}
+		fdb_transaction_destroy(tr);
+		if (!last) return true;
+		if (last != 1031) return check(last, "reset");
+		fprintf(stderr, "fdb: reset timed out (attempt %d of 10), starting a fresh transaction\n", attempt + 1);
+	}
+	return check(1031, "reset");
 }
 
 static void conflict(FDBTransaction *tr, const std::string &b, const std::string &e, FDBConflictRangeType type) {
@@ -182,14 +199,42 @@ FdbLayer::Warm FdbLayer::warm(double min_s, double max_s, int streak, double max
 	return w;
 }
 
+static int64_t mono_ns() {
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+bool FdbLayer::timed_wait(FDBFuture *f) {
+	if (wait_left_ns < 0) {
+		wait(f);
+		return true;
+	}
+	if (fdb_future_is_ready(f)) return true;
+	int64_t t0 = mono_ns(), end = t0 + wait_left_ns;
+	bool ready = true;
+	while (!fdb_future_is_ready(f)) {
+		if (mono_ns() >= end) {
+			ready = false;
+			break;
+		}
+		std::this_thread::sleep_for(std::chrono::microseconds(20));
+	}
+	wait_left_ns = std::max<int64_t>(0, wait_left_ns - (mono_ns() - t0));
+	return ready;
+}
+
 int64_t FdbLayer::read_version() {
 	FDBTransaction *tr;
 	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return -1;
 	set_timeout(tr, 1000);
 	FDBFuture *f = fdb_transaction_get_read_version(tr);
+	// Past the gate the colour's blocks take their own read versions (-1):
+	// FDB still checks every write against them.
+	bool late = !timed_wait(f);
+	if (late) fdb_transaction_cancel(tr);
 	wait(f);
 	int64_t v = -1;
-	if (!check(fdb_future_get_int64(f, &v), "get_read_version")) v = -1;
+	if (late) timeouts++;
+	else if (!check(fdb_future_get_int64(f, &v), "get_read_version")) v = -1;
 	fdb_future_destroy(f);
 	fdb_transaction_destroy(tr);
 	return v;
@@ -214,7 +259,8 @@ bool FdbLayer::finish(BlockTxn &b) {
 	}
 	bool ok = false;
 	for (;;) {
-		(void)fdb_future_block_until_ready(b.f_);
+		if (!timed_wait(b.f_)) fdb_transaction_cancel(b.tr_); // past the gate: abandon it (1025)
+		wait(b.f_);
 		fdb_error_t e = fdb_future_get_error(b.f_);
 		fdb_future_destroy(b.f_);
 		b.f_ = nullptr;
@@ -224,6 +270,11 @@ bool FdbLayer::finish(BlockTxn &b) {
 		}
 		if (!e) {
 			ok = true;
+			break;
+		}
+		if (e == 1031 || e == 1025) { // timed out, or cancelled at the tick's gate: no retry
+			timeouts++;
+			gave_up++;
 			break;
 		}
 		if (e == 1020) colour_conflicts++;
@@ -236,6 +287,7 @@ bool FdbLayer::finish(BlockTxn &b) {
 		}
 		retries++;
 		FDBFuture *r = fdb_transaction_on_error(b.tr_, e);
+		if (!timed_wait(r)) fdb_transaction_cancel(b.tr_);
 		wait(r);
 		fdb_error_t e2 = fdb_future_get_error(r);
 		fdb_future_destroy(r);
@@ -273,7 +325,7 @@ bool FdbLayer::read_block(uint32_t b, std::string &out) {
 		for (int more = 1, iter = 1; more && !e;) {
 			FDBFuture *f = fdb_transaction_get_range(tr, (const uint8_t *)beg.data(), (int)beg.size(), 0, 1, (const uint8_t *)hi.data(),
 			                                         (int)hi.size(), 0, 1, 0, 0, FDB_STREAMING_MODE_WANT_ALL, iter++, 0, 0);
-			(void)fdb_future_block_until_ready(f);
+			wait(f);
 			const FDBKeyValue *kv;
 			int n = 0;
 			e = fdb_future_get_keyvalue_array(f, &kv, &n, &more);
@@ -288,7 +340,7 @@ bool FdbLayer::read_block(uint32_t b, std::string &out) {
 			break;
 		}
 		FDBFuture *r = fdb_transaction_on_error(tr, e);
-		(void)fdb_future_block_until_ready(r);
+		wait(r);
 		fdb_error_t e2 = fdb_future_get_error(r);
 		fdb_future_destroy(r);
 		if (e2) break;

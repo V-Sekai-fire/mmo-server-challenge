@@ -18,6 +18,10 @@ if [ ! -x "$NIX" ]; then
 fi
 mkdir -p /opt/garrison
 # --profile keeps the devshell's store paths alive (a GC root)
+# The two paths cache.nixos.org lacks (FoundationDB 8.0.1 and the devshell)
+# come from our Cachix cache instead of being built on the box.
 "$NIX" --extra-experimental-features 'nix-command flakes' print-dev-env \
+	--option extra-substituters https://v-sekai-fire.cachix.org \
+	--option extra-trusted-public-keys v-sekai-fire.cachix.org-1:b2uWQYl8iPUltinfIEu3H699pMnr18QiTRQR8N+br0M= \
 	--profile /opt/garrison/devshell-profile "path:$HERE" >/opt/garrison/devshell.sh
 chmod -R a+rX /opt/garrison

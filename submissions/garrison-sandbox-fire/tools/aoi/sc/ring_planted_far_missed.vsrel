@@ -1,0 +1,10 @@
+// Planted: the outer box grown by one only (expect misses).
+run (q):
+  fresh (t, region, bx, ob, c, d):
+    tmpl(t)
+    regions(t, region, bx)
+    grow(bx, [#'u], ob)
+    member(c, region)
+    near(c, d, [#'u, #'u])
+    outside(d, ob)
+    q == [region, d]
