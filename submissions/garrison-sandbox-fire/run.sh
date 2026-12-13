@@ -26,13 +26,35 @@ D="$(mktemp -d "$SHM/garrison-fdb.XXXXXX")"
 CF="$D/fdb.cluster"
 echo "garrison:run@127.0.0.1:$FDB_PORT" >"$CF"
 mkdir -p "$D/data" "$D/log"
-fdbserver -p "127.0.0.1:$FDB_PORT" -C "$CF" -d "$D/data" -L "$D/log" \
-	--knob_sqlite_chunk_size_pages=256 >"$D/fdbserver.out" 2>&1 &
-FDB_PID=$!
+# Colocated, one pair a real core: an fdbserver on one hyperthread, and the game server's sidecar (one
+# tick thread) on its sibling. The cores are this run's allowed CPUs grouped by thread_siblings_list; a
+# core with one allowed thread holds both. The fdbservers form one cluster, the first its coordinator.
+cpus() { tr , '\n' | awk -F- '{for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c}'; }
+declare -A OK=() SEEN=()
+for c in $(taskset -pc $$ 2>/dev/null | sed 's/.*: //' | cpus); do OK[$c]=1; done
+FDB_CPUS=() SRV_CPUS=()
+for c in $(printf '%s\n' "${!OK[@]}" | sort -n); do
+	[ -n "${SEEN[$c]:-}" ] && continue
+	T=()
+	for s in $(cpus <"/sys/devices/system/cpu/cpu$c/topology/thread_siblings_list" 2>/dev/null || echo "$c"); do
+		[ -n "${OK[$s]:-}" ] && { T+=("$s"); SEEN[$s]=1; }
+	done
+	SRV_CPUS+=("${T[0]}") FDB_CPUS+=("${T[-1]}")
+done
+[ "${#FDB_CPUS[@]}" -gt 0 ] || FDB_CPUS=("") # no taskset: one fdbserver, nothing pinned
+FDB_PIDS=()
+for i in "${!FDB_CPUS[@]}"; do
+	pin=(); [ -n "${FDB_CPUS[$i]}" ] && pin=(taskset -c "${FDB_CPUS[$i]}")
+	mkdir -p "$D/data/$i" "$D/log/$i"
+	"${pin[@]}" fdbserver -p "127.0.0.1:$((FDB_PORT + i))" -C "$CF" -d "$D/data/$i" -L "$D/log/$i" \
+		--knob_sqlite_chunk_size_pages=256 >"$D/fdbserver-$i.out" 2>&1 &
+	FDB_PIDS+=($!)
+done
+SRV_PIN=(); [ "${#SRV_CPUS[@]}" -gt 0 ] && SRV_PIN=(taskset -c "$(IFS=,; echo "${SRV_CPUS[*]}")")
 SRV_PID=
 cleanup() {
 	[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null
-	kill "$FDB_PID" 2>/dev/null
+	kill "${FDB_PIDS[@]}" 2>/dev/null
 	wait 2>/dev/null
 	rm -rf "$D"
 }
@@ -48,6 +70,6 @@ cd "$HERE"
 # shellcheck disable=SC2086
 # GARRISON_FLAGS come first: the server takes a flag's first occurrence, so they override the defaults after them.
 # shellcheck disable=SC2086
-build/garrison-server ${GARRISON_FLAGS:-} --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 &
+"${SRV_PIN[@]}" build/garrison-server ${GARRISON_FLAGS:-} --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 --history-vis 3 &
 SRV_PID=$!
 wait "$SRV_PID"

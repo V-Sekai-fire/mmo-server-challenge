@@ -6,6 +6,7 @@
 set -euo pipefail
 DOCKER=${DOCKER:-docker} # DOCKER=podman on a desk without docker
 ENTRY=$1 SEED=$2 MODE=$3
+GITHUB_STEP_SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null} # off CI, the summary goes nowhere
 mkdir -p out
 chmod +x bot/tide-bot
 # WORKDIR: the tree run.sh starts from inside the box (a paired probe also runs a base tree)
@@ -75,4 +76,10 @@ grep -E 'warm-up|^tick [0-9]+ \|' out/server.log | head -60 || true
 	grep -E 'PASS|FAIL|CONFORM|SCORE|players \|' out/bot.log | tail -40
 	echo '```'
 } >>"$GITHUB_STEP_SUMMARY"
+# PAR: the ramp passes at the last winning entry's hold or better (the frontier moves only forward).
+if [ "$MODE" = ramp ] && [ -n "${PAR:-}" ]; then
+	score=$(grep -o '"score":[0-9]*' out/ramp.json 2>/dev/null | cut -d: -f2)
+	if [ "${score:-0}" -ge "$PAR" ]; then v=PASS; else v=FAIL; rc=1; fi
+	echo "PAR $v: ramp held ${score:-0} players, par $PAR" | tee -a "$GITHUB_STEP_SUMMARY"
+fi
 exit "$rc"

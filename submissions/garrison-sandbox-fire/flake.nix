@@ -6,7 +6,7 @@
     # vsrel (RFD66606-6005): the relational logic language, its compiler and
     # runtime. It has no flake of its own; flake.lock pins the commit.
     hidama-logic-language = {
-      url = "github:V-Sekai-fire/hidama-logic-language/9183e66f966a3440bde309dba5bfc1a70a1b18c2";
+      url = "github:V-Sekai-fire/hidama-logic-language/7b35d9a166e605b89d4886beb3c3f55b51357c3e";
       flake = false;
     };
     # FlowRV: the deterministic RV64GC interpreter that runs vsrel's guest
@@ -71,7 +71,7 @@
       # driver (tools/braid/pieces.py), never given more.
       vsrel = pkgs.stdenv.mkDerivation {
         pname = "vsrel";
-        version = "9183e66";
+        version = "7b35d9a";
         dontUnpack = true;
         buildPhase = ''
           g++ -std=c++17 -O2 -Wall -fno-exceptions -fno-rtti -DVSREL_MAIN ${relations}/compiler/vsrel.cpp -o vsrel_to_json
@@ -85,7 +85,7 @@
       # vsrel-guest: the runtime as an RV64gc static ELF with no libc, for FlowRV
       # and godot-sandbox; vkrc writes a program's bytecode into a copy of it.
       rv = pkgs.pkgsCross.riscv64.buildPackages.gcc;
-      vsrelGuest = pkgs.runCommand "vsrel-guest-9183e66" { nativeBuildInputs = [ rv pkgs.file ]; } ''
+      vsrelGuest = pkgs.runCommand "vsrel-guest-7b35d9a" { nativeBuildInputs = [ rv pkgs.file ]; } ''
         riscv64-unknown-linux-gnu-g++ ${rtFlags} -fno-threadsafe-statics -march=rv64gc -mabi=lp64d \
           -fno-builtin -fno-pie -no-pie -static -nostdlib -ffp-contract=off -fno-stack-protector \
           -o vkr_guest.elf ${relations}/runtime/vkr_runtime.cpp -lgcc

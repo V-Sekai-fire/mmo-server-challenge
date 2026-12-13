@@ -88,7 +88,14 @@ class World : public NetHandler {
 	// (and on arrival); a player is visible at a survey when within 150, or within 155 and visible at the previous
 	// survey, which is computed from the last HIST ticks' positions and the survey's band list (members beyond 150).
 	// Other ticks send members of the last survey within 50. tools/sim/history_vis.cpp checks the rule.
-	bool history_vis_ = false;
+	int history_vis_ = 0; // 1: history surveys; 3: node visibility (round 4 level 3, tools/sim/node_vis.cpp)
+	std::vector<uint32_t> born_;                               // node mode: the tick each slot's player arrived
+	std::vector<uint32_t> nborn_;                              // node mode: the newest arrival in each tree node
+	std::vector<std::vector<std::pair<uint32_t, uint32_t>>> nenters_; // node mode: near enters since the survey
+	std::vector<uint32_t> nenters_id_;
+	struct Gone { uint32_t slot, id, tick; };
+	std::vector<Gone> vgone_;                                  // node mode: who left, for HIST ticks
+	bool was_within(uint32_t s, size_t v, uint32_t vid, uint32_t q, uint32_t id) const;
 	static constexpr uint32_t HIST = 5;
 	struct Snap {
 		uint32_t tick = UINT32_MAX;
@@ -153,16 +160,26 @@ class World : public NetHandler {
 		std::vector<std::pair<uint32_t, std::pair<int8_t, int8_t>>> bobs;
 		std::vector<uint32_t> words; // scan_run's output for one viewer
 		std::vector<uint32_t> scan_tmp; // scan_run2's per-candidate words for one run
+		std::vector<uint32_t> words2;   // split scan: the due pass's words
 		std::vector<uint32_t> leaves;               // history mode: ids that leave this tick
 		std::vector<std::pair<uint32_t, uint32_t>> band; // history mode: this survey's members beyond 150
 		Tx tx;
 		uint64_t bytes = 0;
 	};
 	std::vector<Scratch> scratch_;
+	// split scan (round 4): this tick's due players in Morton order with a tree, so a viewer scans everyone within
+	// 50 and only the due quarter within 155 (the same words as one full scan)
+	bool split_scan_ = true;
+	std::vector<uint32_t> dk_, dqx_, dqy_, dzero_, dones_;
+	std::vector<float> dpx_, dpy_;
+	MortonTree dtree_;
+	void build_due_tree();
 	std::vector<uint64_t> sort_seq_;   // encode_and_grid: the radix sort's other buffer
 	std::vector<uint32_t> radix_cnt_;  // encode_and_grid: per-slice bucket counts, then offsets
 	void radix_sort_morton(std::vector<uint64_t> &k, std::vector<uint64_t> &tmp);
 	void build_view_history(size_t v, Scratch &sc);
+	void emit_view(size_t v, Scratch &sc);
+	void build_view_node(size_t v, Scratch &sc);
 	TerrainMap map_;
 	SplitMix64 rng_;
 	// hot per-slot arrays

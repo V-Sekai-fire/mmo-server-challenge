@@ -8,8 +8,9 @@
 #              tools/lanes names control).
 # A pull request that changes the server or how it is built and run also runs the official conformance check (200
 # players, 120 s) on round 2's 8 crowd classes (gate); the lanes check seed 1 for 65 s.
-# The Lean build and the braid run only when their files change. By hand: the probe and the ramp. The server and
-# the bots share one 4-vCPU runner, so the ramp is a regression number, not an official score.
+# The ramp runs on such a pull request too, up to 40,000 to see the most it holds, and passes at par: the last winning
+# entry's ramp on this runner (6,000; the server and the bots share one 4-vCPU runner). The Lean build and the braid run only when
+# their files change. By hand: the probe.
 name: Conformance and ramp
 
 on:
@@ -44,13 +45,16 @@ on:
         default: false
       start:
         description: ramp first step (players)
-        default: "1000"
+        default: "2000"
       step:
         description: ramp players added a step
-        default: "1000"
+        default: "2000"
       max:
         description: ramp stops after this many players
-        default: "10000"
+        default: "40000"
+      par:
+        description: the ramp passes at this many players or more (the last winning entry's ramp on this runner)
+        default: "6000"
 
 concurrency:
   # One run per pull request: a new push cancels that PR's older run. Pushes
@@ -83,8 +87,8 @@ jobs:
           path: target/release/tide-bot
 
   ramp:
-    needs: tide-bot
-    if: github.event_name == 'workflow_dispatch' && inputs.ramp
+    needs: [tide-bot, changes]
+    if: always() && needs.tide-bot.result == 'success' && ((github.event_name == 'workflow_dispatch' && inputs.ramp) || (github.event_name == 'pull_request' && needs.changes.outputs.server == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -99,7 +103,8 @@ jobs:
         run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
       - name: run.sh and the ramp
         env:
-          RAMP_ARGS: --start ${{ inputs.start }} --step ${{ inputs.step }} --max ${{ inputs.max }}
+          RAMP_ARGS: --start ${{ inputs.start || '2000' }} --step ${{ inputs.step || '2000' }} --max ${{ inputs.max || '40000' }}
+          PAR: ${{ inputs.par || '6000' }}
           PROFILE: ${{ inputs.profile }}
         run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" 42 ramp
       - if: always()
