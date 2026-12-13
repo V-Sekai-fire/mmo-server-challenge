@@ -42,7 +42,8 @@ serve-start)
 	pkill -u entrant || true; sleep 2; pkill -9 -u entrant || true
 	rm -rf /tmp/peak_kb; n=$(ls /tmp/server-*.log 2>/dev/null | wc -l)
 	pin=(); [ -n "${3:-}" ] && pin=(taskset -c "$3")
-	setsid "${pin[@]}" su entrant -c "cd /entry && HOTSPOT_SEED=$2 PORT=7000 exec bash ./run.sh" >/tmp/server-$n.log 2>&1 </dev/null &
+	flags=$(cat /tmp/garrison-flags 2>/dev/null) # official.sh FLAGS: server flags for a spike, passed as run.sh's GARRISON_FLAGS
+	setsid "${pin[@]}" su entrant -c "cd /entry && HOTSPOT_SEED=$2 PORT=7000 GARRISON_FLAGS=\"$flags\" exec bash ./run.sh" >/tmp/server-$n.log 2>&1 </dev/null &
 	setsid bash -c 'while sleep 2; do kb=$(ps -u entrant -o rss= | awk "{s+=\$1} END {print s+0}"); [ "$kb" -gt "$(cat /tmp/peak_kb 2>/dev/null || echo 0)" ] && echo $kb >/tmp/peak_kb; done' >/dev/null 2>&1 </dev/null &
 	for _ in $(seq 1 30); do ss -uln | grep -q ':7000 ' && { log "BOX_RUN_BOUND run.sh bound (log /tmp/server-$n.log)"; exit 0; }; sleep 1; done
 	log "FAILED run.sh did not bind in 30 s"; tail -20 /tmp/server-$n.log; exit 1 ;;

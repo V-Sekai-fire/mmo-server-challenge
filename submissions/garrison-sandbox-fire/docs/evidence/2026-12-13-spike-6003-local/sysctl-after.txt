@@ -1,0 +1,5 @@
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.ipv4.udp_mem = 262144	524288	1048576
+net.core.netdev_max_backlog = 250000
+fs.nr_open = 1048576

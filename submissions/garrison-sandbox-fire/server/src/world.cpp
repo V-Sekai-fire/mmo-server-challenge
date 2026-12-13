@@ -8,6 +8,7 @@ extern "C" {
 }
 #undef restrict
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -103,6 +104,10 @@ void World::add_player(Session *s, const std::string &name) {
 	}
 	uint32_t id = next_id_++;
 	double x = 0, y = 0;
+	for (int i = 0; spawn_gather_ && i < 64; i++) { // stress: every player at one gathering point (--spawn-gather)
+		x = gather_x_ + (rng_.f64() - 0.5) * 40.0, y = gather_y_ + (rng_.f64() - 0.5) * 40.0;
+		if (map_.allowed_at((float)x, (float)y, coast::LAYER_FOOT)) goto placed;
+	}
 	for (int i = 0; i < 64; i++) {
 		y = 200.0 + rng_.f64() * 9600.0;
 		x = coast::coast_x(y) - 10.0 - rng_.f64() * 60.0;
@@ -112,6 +117,7 @@ void World::add_player(Session *s, const std::string &name) {
 			break;
 		}
 	}
+placed:
 	alive_[slot] = true;
 	ids_[slot] = id;
 	xs_[slot] = (float)x, ys_[slot] = (float)y;
@@ -730,6 +736,7 @@ void World::encode_and_grid() {
 			fl_[j] = f;
 		}
 	});
+	tree_.leaf_size = tree_leaf_;
 	tree_.build((uint32_t)m, [&](uint32_t j) { return (uint32_t)(keys_[j] >> 32); }, px_.data(), py_.data());
 	chatters_.clear(); // this tick's chatters: build_view reads chat from them, not from the phased scan
 	for (size_t j = 0; j < m; j++)
@@ -774,8 +781,15 @@ void World::colour_blocks() {
 	size_t k = std::max<size_t>(1, std::min<size_t>((size_t)blocks_, m));
 	block_start_.clear();
 	block_start_.push_back(0);
+	// --block-cost (spike 6003-002): cut at equal cumulative view cost (1 + last tick's visible count), not count
+	std::vector<uint64_t> cum;
+	if (block_cost_) {
+		cum.resize(m + 1, 0);
+		for (size_t j = 0; j < m; j++) cum[j + 1] = cum[j] + 1 + views_[(uint32_t)bkeys_[j]].vis.size();
+	}
 	for (size_t b = 1; b < k; b++) {
 		size_t cut = m * b / k;
+		if (block_cost_) cut = (size_t)(std::lower_bound(cum.begin(), cum.end(), cum[m] * b / k) - cum.begin());
 		while (cut < m && cut > 0 && (bkeys_[cut] >> 32) == (bkeys_[cut - 1] >> 32)) cut++;
 		if (cut > block_start_.back() && cut < m) block_start_.push_back(cut);
 	}
@@ -1042,13 +1056,44 @@ void World::build_views() {
 		if (survey_.size() < alive_.size()) survey_.resize(alive_.size());
 		if (due1_.size() < items_.size()) due1_.assign(items_.size(), 1);
 	}
-	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
-		Scratch &sc = scratch_[(size_t)th];
-		for (size_t k = lo; k < hi; k++)
-			if (history_vis_ == 3) build_view_node(live_[k], sc);
-			else if (history_vis_) build_view_history(live_[k], sc);
-			else build_view(live_[k], sc);
+	each_viewer([&](size_t v, Scratch &sc) {
+		if (history_vis_ == 3) build_view_node(v, sc);
+		else if (history_vis_) build_view_history(v, sc);
+		else build_view(v, sc);
 	});
+}
+
+// Every live viewer once, on the pool, by the schedule the tuning flags pick (spike 6003-001): --views-by-block
+// hands out the blocks of colour_blocks (contiguous Morton ranges of players) from a shared counter, so a thread
+// that finishes takes the next block; --view-chunk N hands out the viewers N at a time; neither splits them evenly
+// by count over the threads, as before.
+template <typename Fn>
+void World::each_viewer(Fn fn) {
+	if (views_by_block_ && blocks_used > 0) {
+		std::atomic<size_t> next{0};
+		size_t nb = (size_t)blocks_used;
+		pool_.parallel_for((size_t)pool_.threads(), [&](size_t, size_t, int th) {
+			Scratch &sc = scratch_[(size_t)th];
+			for (size_t b; (b = next.fetch_add(1, std::memory_order_relaxed)) < nb;)
+				for (size_t j = block_start_[b]; j < block_start_[b + 1]; j++) {
+					size_t v = (uint32_t)bkeys_[j];
+					if (v < alive_.size() && alive_[v] && players_[v]) fn(v, sc);
+				}
+		});
+	} else if (view_chunk_ > 0) {
+		std::atomic<size_t> next{0};
+		size_t n = live_.size(), c = view_chunk_;
+		pool_.parallel_for((size_t)pool_.threads(), [&](size_t, size_t, int th) {
+			Scratch &sc = scratch_[(size_t)th];
+			for (size_t a; (a = next.fetch_add(c, std::memory_order_relaxed)) < n;)
+				for (size_t k = a; k < std::min(n, a + c); k++) fn(live_[k], sc);
+		});
+	} else {
+		pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
+			Scratch &sc = scratch_[(size_t)th];
+			for (size_t k = lo; k < hi; k++) fn(live_[k], sc);
+		});
+	}
 }
 
 // This tick's positions, by slot and in Morton order with the tree, for the next HIST ticks' surveys.
@@ -1088,16 +1133,12 @@ static bool near_q(uint32_t vx, uint32_t vy, uint32_t px, uint32_t py) {
 
 void World::send_views() {
 	auto bchunks = Udp::chunk_broadcast(bcast_);
-	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
-		Scratch &sc = scratch_[(size_t)th];
-		for (size_t k = lo; k < hi; k++) {
-			size_t v = live_[k];
-			View &view = views_[v];
-			sc.bytes += udp_.send_tick(sc.tx, players_[v]->sess, view.events, bchunks, view.out, view.unrel, tick);
-			view.events.clear(), view.out.clear(), view.unrel.clear();
-		}
-		udp_.flush(sc.tx);
+	each_viewer([&](size_t v, Scratch &sc) {
+		View &view = views_[v];
+		sc.bytes += udp_.send_tick(sc.tx, players_[v]->sess, view.events, bchunks, view.out, view.unrel, tick);
+		view.events.clear(), view.out.clear(), view.unrel.clear();
 	});
+	pool_.parallel_for((size_t)pool_.threads(), [&](size_t, size_t, int th) { udp_.flush(scratch_[(size_t)th].tx); });
 	for (auto &sc : scratch_) bytes += sc.bytes, sc.bytes = 0;
 }
 

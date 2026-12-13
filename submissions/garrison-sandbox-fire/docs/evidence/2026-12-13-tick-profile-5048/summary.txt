@@ -1,0 +1,30 @@
+## w00-online2000: 2725 samples (~0.91 CPUs busy)
+   15.3%  TickPool::work
+    5.2%  [syscall] nft_do_chain
+    4.6%  World::build_view_node
+    4.4%  [syscall] _raw_spin_unlock_irqrestore
+    3.9%  TickPool::parallel_for
+    2.4%  [syscall] ?
+    2.3%  [syscall] __nf_conntrack_find_get
+    2.2%  Udp::send_tick
+    2.2%  World::commit_start
+    2.1%  World::emit_view
+    1.9%  World::was_within
+    1.9%  std::_Function_handler<void
+  threads: garrison-server 615, tick-6 303, tick-7 301, tick-2 290, tick-4 290, tick-3 282, tick-5 279, tick-1 279, fdb-net 86
+## w01-online5048: 5393 samples (~1.81 CPUs busy)
+    7.5%  World::build_view_node
+    6.6%  TickPool::work
+    4.6%  [syscall] _raw_spin_unlock_irqrestore
+    4.2%  [syscall] nft_do_chain
+    3.0%  World::emit_view
+    2.9%  Udp::send_tick
+    2.6%  World::was_within
+    2.5%  std::_Function_handler<void
+    2.3%  [syscall] __udp4_lib_lookup
+    2.3%  [syscall] __nf_conntrack_find_get
+    1.9%  TickPool::parallel_for
+    1.6%  [syscall] memset_orig
+  threads: garrison-server 1118, tick-2 605, tick-1 604, tick-7 603, tick-5 598, tick-6 595, tick-3 591, tick-4 589, fdb-net 90
+## w02-online5999: 0 samples (~0.00 CPUs busy)
+  threads: 

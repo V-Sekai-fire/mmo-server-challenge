@@ -1,0 +1,18 @@
+Searching for image 'ubuntu:24.04' remotely...
+image found: img_8y6w4zk5ke3247rn
+official: entry 012f031d6c2ef821fd35e6db6a5a900c75433cce seed 42 | one machine 822366c0940098 performance-16x 32 GB: server CPUs 0-7, bots CPUs 8-15, IPv6 loopback | iad
+box: tune-linux.sh exit 127 (see /tmp/tune.log)
+box: install.sh 28 s
+box: build.sh 31 s; entry 
+box: tide-bot built; harness 6df619e
+box: peak memory 0.64 GB (official box: 16 GB)
+   1000 players | PASS | tick jitter p50 3 p95 7 p99 10 ms | input p95 52 ms | vis 100.000% (711101 checks) | moves 901908 uses 6381 | chasers at the hotspot 53% | 
+   2000 players | PASS | tick jitter p50 4 p95 8 p99 12 ms | input p95 54 ms | vis 100.000% (1317196 checks) | moves 1802749 uses 12577 | chasers at the hotspot 49% | 
+   3000 players | PASS | tick jitter p50 5 p95 11 p99 15 ms | input p95 56 ms | vis 100.000% (2569332 checks) | moves 2703301 uses 19266 | chasers at the hotspot 51% | 
+   4000 players | PASS | tick jitter p50 6 p95 13 p99 17 ms | input p95 59 ms | vis 100.000% (3119738 checks) | moves 3604080 uses 25934 | chasers at the hotspot 48% | 
+   5000 players | PASS | tick jitter p50 6 p95 12 p99 16 ms | input p95 60 ms | vis 100.000% (4133422 checks) | moves 4506574 uses 32102 | chasers at the hotspot 46% | 
+   6000 players | PASS | tick jitter p50 7 p95 17 p99 23 ms | input p95 66 ms | vis 100.000% (5350275 checks) | moves 5405090 uses 38361 | chasers at the hotspot 53% | 
+   7000 players | FAIL | tick jitter p50 11 p95 61 p99 111 ms | input p95 556 ms | vis 100.000% (6763888 checks) | moves 6303392 uses 44419 | chasers at the hotspot 50% | tick p95 61ms; tick p99 111ms
+   6500 players | FAIL | tick jitter p50 9 p95 390 p99 425 ms | input p95 440 ms | vis 100.000% (3366738 checks) | moves 3682583 uses 19754 | chasers at the hotspot 11% | tick p95 390ms; tick p99 425m
+SCORE (highest passing step): 6000 players | tie-break: 26661 bytes/player/s
+official: ramp best: 6000

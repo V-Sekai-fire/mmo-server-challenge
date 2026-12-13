@@ -1,0 +1,44 @@
+terrain: /mnt/fire/5-repository/garrison-sandbox-fire/terrain.txt (4 layers, free layers 3, hotspot layers 2, 0.0% blocked, connected)
+tide-bot: 8 shards -> 127.0.0.1:7000..7015 | mode hold | seed 42
+protocol violation (bot shard 6): WELCOME tick 67 is more than 40 ticks from the newest tick other players see (108); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 69 is more than 40 ticks from the newest tick other players see (111); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 69 is more than 40 ticks from the newest tick other players see (111); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 70 is more than 40 ticks from the newest tick other players see (111); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 70 is more than 40 ticks from the newest tick other players see (111); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 70 is more than 40 ticks from the newest tick other players see (111); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 110 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 110 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 110 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 153 is more than 40 ticks from the newest tick other players see (195); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 153 is more than 40 ticks from the newest tick other players see (195); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 153 is more than 40 ticks from the newest tick other players see (195); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 153 is more than 40 ticks from the newest tick other players see (195); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+  waiting for players: 340 of 1000 welcomed after 10s (14 protocol violations so far)
+protocol violation (bot shard 1): WELCOME tick 195 is more than 40 ticks from the newest tick other players see (238); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 195 is more than 40 ticks from the newest tick other players see (238); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 195 is more than 40 ticks from the newest tick other players see (238); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+protocol violation (bot shard 4): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 199 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+  .. PASS so far: 
+  hotspot period: 216 of 424 chasers inside the radius (51%), 423 within 1.5 radii where they aim (100%)
+  .. PASS so far: 
+   1000 players | PASS | tick jitter p50 5 p95 9 p99 10 ms | input p95 55 ms | vis 100.000% (2763729 checks) | moves 1202906 uses 8119 | chasers at the hotspot 51% | 
+odds over the whole run: PASS 
+SCORE (highest passing step): 1000 players | tie-break: 16427 bytes/player/s

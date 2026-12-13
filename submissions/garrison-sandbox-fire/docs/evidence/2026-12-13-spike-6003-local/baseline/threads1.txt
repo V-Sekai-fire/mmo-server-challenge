@@ -1,0 +1,9 @@
+srv-spike 1429
+fdb-net 490
+tick-1 595
+tick-2 585
+tick-3 587
+tick-4 583
+tick-5 584
+tick-6 597
+tick-7 580

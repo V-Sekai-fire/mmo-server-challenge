@@ -1,0 +1,10 @@
+profile: entry 90c066151b8048094005d77f87bbc665ea5147c7 | 6000 players, seed 42 | machine 784e233ec51d68 performance-16x: server CPUs 0-7, bots and bpftrace CPUs 8-15
+bpftrace v0.20.2
+box: BOX_RUN_BOUND run.sh bound (log /tmp/server-0.log)
+profile: online 6000 of 6000
+tick 6636 | online 6000 | avg sim 12.63ms fdb 0.15ms fanout 17.04ms | worst 57.47ms | late 7 | out 166.1 MB/s | fdb commits 112201 failed 0 rows 230739 colour-conflicts 0 retries 0 gave-up 0 timeouts 
+tick 7541 | online 6000 | avg sim 11.77ms fdb 0.13ms fanout 15.88ms | worst 53.62ms | late 1 | out 257.2 MB/s | fdb commits 127586 failed 0 rows 261611 colour-conflicts 0 retries 0 gave-up 0 timeouts 
+tick 8346 | online 6000 | avg sim 11.99ms fdb 0.13ms fanout 15.37ms | worst 51.12ms | late 1 | out 187.3 MB/s | fdb commits 141271 failed 0 rows 289029 colour-conflicts 0 retries 0 gave-up 0 timeouts 
+   6000 players | FAIL | tick jitter p50 9 p95 22 p99 62 ms | input p95 80 ms | vis 100.000% (38497476 checks) | moves 34060011 uses 239489 | chasers at the hotspot 44% | input latency p99 289ms; missed ticks 0.00% + dro
+box: peak memory 0.79 GB (official box: 16 GB)
+profile: wall time 13 min

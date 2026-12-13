@@ -1,0 +1,51 @@
+## w00-online6000: 10966 samples (~3.67 CPUs busy)
+   16.7%  World::build_view
+    7.7%  World::build_views
+    7.3%  World::send_views
+    6.9%  scan_run
+    6.5%  [syscall] _raw_spin_unlock_irqrestore
+    5.2%  TickPool::work
+    3.6%  __memmove_avx_unaligned_erms
+    2.4%  Udp::send_tick
+    1.5%  [syscall] _copy_from_iter
+    1.5%  [syscall] ?
+    1.5%  [syscall] udp6_lib_lookup2
+    1.0%  std::_Function_handler<void
+    0.8%  [syscall] sock_def_readable
+    0.7%  [syscall] udpv6_sendmsg
+    0.7%  [syscall] udpv6_queue_rcv_one_skb
+  threads: garrison-server 2986, tick-3 1822, tick-2 1760, tick-4 1305, tick-1 1130, tick-5 807, tick-6 771, tick-7 727, fdb-net 183
+## w01-online6000: 10557 samples (~3.54 CPUs busy)
+   16.7%  World::build_view
+    7.8%  scan_run
+    6.9%  World::build_views
+    6.8%  World::send_views
+    6.4%  [syscall] _raw_spin_unlock_irqrestore
+    4.8%  TickPool::work
+    3.5%  __memmove_avx_unaligned_erms
+    2.4%  Udp::send_tick
+    1.6%  [syscall] _copy_from_iter
+    1.5%  [syscall] ?
+    1.4%  [syscall] udp6_lib_lookup2
+    1.2%  std::_Function_handler<void
+    0.9%  [syscall] sock_def_readable
+    0.8%  [syscall] udpv6_sendmsg
+    0.8%  [syscall] skb_segment
+  threads: garrison-server 2746, tick-4 1629, tick-3 1533, tick-5 1438, tick-2 1212, tick-6 871, tick-1 809, tick-7 749, fdb-net 166
+## w02-online6000: 11062 samples (~3.71 CPUs busy)
+   17.4%  World::build_view
+    8.6%  scan_run
+    7.4%  World::build_views
+    6.4%  World::send_views
+    5.9%  [syscall] _raw_spin_unlock_irqrestore
+    4.9%  TickPool::work
+    3.2%  __memmove_avx_unaligned_erms
+    2.4%  Udp::send_tick
+    1.7%  [syscall] udp6_lib_lookup2
+    1.5%  [syscall] _copy_from_iter
+    1.4%  [syscall] ?
+    1.2%  std::_Function_handler<void
+    0.8%  unsigned char& std::vector<unsigned char, std::allocator<unsigned char> >::emplace_back<unsigned cha
+    0.7%  [syscall] sock_def_readable
+    0.7%  [syscall] udpv6_sendmsg
+  threads: garrison-server 2869, tick-5 1775, tick-4 1753, tick-6 1403, tick-3 1048, tick-7 950, tick-1 794, tick-2 751, fdb-net 148

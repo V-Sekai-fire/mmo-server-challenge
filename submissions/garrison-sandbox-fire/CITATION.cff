@@ -1,0 +1,80 @@
+cff-version: 1.2.0
+message: "If you use Garrison, cite it as below. The references are the sources its design documents draw on (docs/tick-inventory.md)."
+type: software
+title: "Garrison: an MMO Server Challenge entry with FoundationDB in the tick"
+authors:
+  - name: "K. S. Ernest (iFire) Lee"
+repository-code: "https://github.com/V-Sekai-fire/garrison-sandbox-fire"
+references:
+  - type: software
+    title: "Hell Casino (MMO Server Challenge entry, PR 3)"
+    authors:
+      - name: "spaceghost"
+    url: "https://github.com/arjaythedev/mmo-server-challenge/pull/3"
+  - type: software
+    title: "DOORBUSTER (MMO Server Challenge entry, PR 8)"
+    authors:
+      - name: "miniminh"
+    url: "https://github.com/arjaythedev/mmo-server-challenge/pull/8"
+  - type: software
+    title: "Ghost Town (MMO Server Challenge entry, PR 6)"
+    authors:
+      - name: "0xlorenz"
+    url: "https://github.com/arjaythedev/mmo-server-challenge/pull/6"
+  - type: generic
+    title: "Segmenter: use UDP GSO (UDP_SEGMENT) to cut per-datagram send cost"
+    authors:
+      - name: "JeffersonLab E2SAR contributors"
+    url: "https://github.com/JeffersonLab/E2SAR/issues/202"
+  - type: generic
+    title: "[RFC,net-next,00/11] udp gso"
+    authors:
+      - family-names: "de Bruijn"
+        given-names: "Willem"
+    url: "https://patchwork.ozlabs.org/project/netdev/cover/20180417200059.30154-1-willemdebruijn.kernel@gmail.com/"
+  - type: blog
+    title: "Using Modern Linux Sockets"
+    authors:
+      - name: "devork"
+    url: "https://devork.be/blog/2023/11/modern-linux-sockets/"
+  - type: generic
+    title: "io_uring doesn't really have equivalent, it can't batch multiple UDP datagrams (Hacker News comment)"
+    authors:
+      - name: "Hacker News contributors"
+    url: "https://news.ycombinator.com/item?id=45388971"
+  - type: generic
+    title: "Re: [RFC 6/6] io_uring/notif: implement notification stacking (netdev)"
+    authors:
+      - name: "netdev contributors"
+    url: "https://lists.openwall.net/netdev/2024/04/15/344"
+  - type: manual
+    title: "MSG_ZEROCOPY"
+    authors:
+      - name: "The Linux kernel documentation authors"
+    url: "https://docs.kernel.org/6.7/networking/msg_zerocopy.html"
+  - type: manual
+    title: "Nitro system considerations for performance tuning"
+    authors:
+      - name: "Amazon Web Services"
+    url: "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ena-nitro-perf.html"
+  - type: manual
+    title: "ENA queues"
+    authors:
+      - name: "Amazon Web Services"
+    url: "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ena-queues.html"
+  - type: manual
+    title: "Photon Server 4: MMO features"
+    authors:
+      - name: "Exit Games"
+    url: "https://doc.photonengine.com/server/v4/applications/mmo/mmo-features"
+  - type: article
+    title: "Comparing interest management algorithms for massively multiplayer games"
+    authors:
+      - family-names: "Boulanger"
+        given-names: "Jean-Sébastien"
+      - family-names: "Kienzle"
+        given-names: "Jörg"
+      - family-names: "Verbrugge"
+        given-names: "Clark"
+    year: 2006
+    url: "https://www.sable.mcgill.ca/~clump/papers/boulanger-06-comparing.pdf"
