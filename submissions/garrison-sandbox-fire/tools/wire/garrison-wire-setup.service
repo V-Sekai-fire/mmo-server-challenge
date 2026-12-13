@@ -1,0 +1,10 @@
+# The server's side of tick level 1's wire: the box's sysctls (setup.sh: 128 MB socket caps, NIC budgets) on this
+# desk, so the server on enp6s0 runs as the official box sets it up. Root: install and start once a boot.
+[Unit]
+Description=Garrison wire: the box's socket and NIC sysctls (setup.sh) on this desk
+Before=garrison-wire-bots@.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/setup.sh
