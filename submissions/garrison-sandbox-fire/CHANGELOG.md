@@ -7,6 +7,20 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Tick level 1, part 1: measured on loopback, a miss (2026-12-13)
+
+Run: this branch's server (run.sh's flags: `--frames-wait 0 --fdb-budget-ms 20 --history-vis 3`) on UDP 7400
+against a standing FoundationDB 8.0.1 on the desk (not run.sh's own), 200 held bots on loopback for 60 s, no CPU
+pinning. Measured, per 5 s tick line: records 18,000-34,000 a second and S 44-64% of the bytes sent, rising as the
+crowd gathers; the earlier run without `--history-vis 3` gave 4,100-21,000 and 17-54%. **A miss**: the rule (S
+within 5% of 100) was wrong, because a datagram carries more than records. A datagrams counter
+(`NetStats::dgrams_out`, `dgrams N/s (B other bytes each)` on the tick line) measures 4,000-4,040 datagrams a
+second (200 players at 20 Hz: one a player a tick) with 61-74 other bytes each: the 21-byte data header, the 9-byte
+STATE frame header, TICK_END and reliable frames. So the counter's check is now `bytes = 13·records + c·datagrams`
+with c steady, and c is itself a row of the inventory (per player-tick, not per record). The bots' verdict on both
+runs was FAIL at 200 players (missed ticks 33-37%, tick p95 103-105 ms) while the server reported `late 0` and sent
+one datagram a player a tick: the known Garrison defect, not explained here. Not measured: the wire (part 2).
+
 ## Tick level 1, part 1: a records counter (written before the run, 2026-12-13)
 
 Level: level 1 of `docs/tick-frontier.md` needs a count of STATE records
