@@ -231,6 +231,13 @@
         name = "garrison-lean";
         packages = [ lean leanSeed pkgs.git pkgs.curl ];
       };
+      # The challenge's harness (tide-bot, crates/bridge in the challenge repository) is Rust: cargo and rustc
+      # from the pinned nixpkgs, to build and run the bots against the entry on a desk. Kept out of the default
+      # shell: the scoring box builds no harness, and nothing of the entry runs on Rust.
+      harness = pkgs.mkShell {
+        name = "garrison-harness";
+        packages = [ pkgs.cargo pkgs.rustc pkgs.gcc pkgs.iproute2 pkgs.util-linux ];
+      };
       default = pkgs.mkShell {
         name = "garrison-devshell";
         packages = [ foundationdb godot vsrel flowrv ];
