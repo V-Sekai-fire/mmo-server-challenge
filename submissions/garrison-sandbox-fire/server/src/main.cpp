@@ -146,11 +146,16 @@ int main(int argc, char **argv) {
 		}
 		if (now - last_report >= 5'000'000'000LL) {
 			double secs = (double)(now - last_report) / 1e9, n = (double)std::max<uint64_t>(ticks, 1);
+			// records delivered this report, and the share of the bytes sent that are record bytes (13 each)
+			static uint64_t last_recs = 0, last_out = 0;
+			uint64_t recs = udp.stats.state_records.load(), out_b = udp.stats.bytes_out.load();
+			double recs_s = (double)(recs - last_recs) / secs, rec_share = out_b > last_out ? 100.0 * 13.0 * (double)(recs - last_recs) / (double)(out_b - last_out) : 0.0;
+			last_recs = recs, last_out = out_b;
 			fprintf(stderr,
-			        "tick %u | online %zu | avg sim %.2fms fdb %.2fms fanout %.2fms | worst %.2fms | late %llu | out %.1f MB/s "
+			        "tick %u | online %zu | avg sim %.2fms fdb %.2fms fanout %.2fms | worst %.2fms | late %llu | out %.1f MB/s records %.0f/s (%.1f%% of bytes) "
 			        "| fdb commits %llu failed %llu rows %llu colour-conflicts %llu retries %llu gave-up %llu timeouts %llu injected %llu audit %llu/%llu bad unread %llu lost %llu stale %llu split %llu skipped %llu crossings %llu kept %llu released %llu | blocks %d colours %d | conns +%llu -%llu slow-kicks %llu tx-drops %llu\n",
 			        w.tick, w.online, w.sim_ms / n, w.fdb_ms / n, w.fan_ms / n, worst, (unsigned long long)late,
-			        (double)w.bytes / secs / 1e6, (unsigned long long)fdb.commits.load(), (unsigned long long)fdb.failures.load(),
+			        (double)w.bytes / secs / 1e6, recs_s, rec_share, (unsigned long long)fdb.commits.load(), (unsigned long long)fdb.failures.load(),
 			        (unsigned long long)fdb.rows.load(), (unsigned long long)fdb.colour_conflicts.load(), (unsigned long long)fdb.retries.load(),
 			        (unsigned long long)fdb.gave_up.load(), (unsigned long long)fdb.timeouts.load(), (unsigned long long)fdb.injected.load(), (unsigned long long)w.audit_mismatch,
 			        (unsigned long long)w.audited, (unsigned long long)w.audit_unread, (unsigned long long)w.audit_lost, (unsigned long long)w.audit_stale, (unsigned long long)w.audit_split, (unsigned long long)w.skipped_ticks, (unsigned long long)w.crossings, (unsigned long long)w.kept, (unsigned long long)w.released, w.blocks_used, w.colours,

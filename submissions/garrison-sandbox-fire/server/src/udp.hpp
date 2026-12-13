@@ -53,6 +53,8 @@ struct NetHandler {
 
 struct NetStats {
 	std::atomic<uint64_t> bytes_in{0}, bytes_out{0}, accepted{0}, closed{0}, slow_kicks{0}, tx_drops{0};
+	// STATE records packed for sending (13 bytes each): the tick inventory's unit, a record delivered
+	std::atomic<uint64_t> state_records{0};
 };
 
 // One fan-out thread's send queues (sendmmsg batches per socket) and buffers.

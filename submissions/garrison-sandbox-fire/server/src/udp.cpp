@@ -354,6 +354,7 @@ namespace {
 struct Packer {
 	Buf &buf;
 	size_t start = 0, nrel_at = 0, segs = 0;
+	uint64_t recs = 0; // STATE records taken in, whether a frame fits whole or is split
 	uint16_t n = 0;
 	uint32_t s, a, t, r;
 	Packer(Buf &b, uint32_t s_, uint32_t a_, uint32_t t_, uint32_t r_) : buf(b), s(s_), a(a_), t(t_), r(r_) { open(); }
@@ -387,6 +388,7 @@ struct Packer {
 			std::memcpy(&l16, &frames[p], 2);
 			size_t len = 2 + (size_t)l16;
 			const uint8_t *f = &frames[p];
+			if (len >= STATE_HDR && f[2] == op::S_STATE) recs += (len - STATE_HDR) / STATE_RECORD;
 			p += len;
 			if (len <= room()) {
 				buf.insert(buf.end(), f, f + len);
@@ -486,6 +488,7 @@ uint64_t Udp::send_tick(Tx &tx, Session *s, const Buf &events, const std::vector
 		m.sent_tick = tick;
 	}
 	pk.unrel(unrel);
+	stats.state_records += pk.recs;
 	size_t segs = pk.finish();
 	uint64_t total = buf.size();
 	if (segs <= MAX_SEGS) {
