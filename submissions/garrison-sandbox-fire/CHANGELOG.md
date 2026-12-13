@@ -7,6 +7,58 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Colocated: an fdbserver and a game-server sidecar on each real core (2026-12-13)
+
+Level: does giving FoundationDB one process a real core, pinned, beside a
+pinned tick thread on its sibling, raise the players held? `run.sh` groups
+the CPUs it may use by `thread_siblings_list`, starts one fdbserver a core
+(one cluster) on one hyperthread, and pins the server to the others.
+Success, written before the run: the gate still passes 8 of 8 seeds, and
+the ramp (now on every server pull request, 2,000 to 40,000 by 2,000, so it
+shows the most it holds) passes par: the last winning entry's ramp on this
+runner, 6,000 (`PAR`). Each kept step raises par to its own score.
+
+## Capacity model (2026-12-13): the ceilings, in vsrel
+
+Level: how many players the rules let one box hold. `tools/capacity/check.sh`
+runs the model in vsrel (`.#vsrel`) as one program, `tools/capacity/model.part`.
+On hidama 9183e66 a KHR `while` kept about 262 heap words an iteration, so
+the model first ran one program a piece (12 s). Hidama #46 (depth-first
+search with heap compaction) and #47 (a switch's guard chain read whole)
+fixed the leak: the whole model now runs in 20,527 heap words in 0.5 s, with
+the same output as the pieces. On #46 alone `check.sh` still reports
+`!memory`, so the gate catches the leak. The pin is hidama 7b35d9a (#47
+merged). `tools/aoi/check.sh` still fails 7 of its 3d checks with `!memory` on
+both #46 and #47: a separate leak, not from this change.
+
+- Chasers (40% of players) aim uniformly over 1.5 hotspot radii (300 units,
+  `crates/bot/src/shard.rs`). A chaser sees 3,854 records a second there; edge
+  factor 0.806 of a full view disc. Headers add 4.2% (IP+UDP 28, DATA 21,
+  STATE 9 a 105-record datagram).
+- Reproduces the three leaders' official bytes a player a second: Hell Casino
+  22,000 model 65,355 measured 62,775; DOORBUSTER 20,000 model 59,449
+  measured 56,221; Ghost Town 18,000 model 53,562 measured 58,923. Planted
+  lane (aim 150) misses by 3x: caught.
+- The gate (every leader within 15%) was set after the first run, which
+  showed two leaders 4-6% under a full disc (chasers in transit are not on
+  it). Post-hoc; the planted lane still fails it by 3x.
+
+| Ceiling | Players |
+| --- | --- |
+| 12.5 Gbps, one box (load 1) | 22,900 |
+| same at load 0.5 (M/M/1/4 blocking about 3%) | 16,200 |
+| 100 KB a player a second (any number of boxes) | 33,700 |
+| 100 datagrams a player a second | 38,100 |
+| 2 / 3 / 4 boxes, network only | 32,400 / 39,700 / 45,900 |
+
+So one box's roof is the network card near 23,000, where Hell Casino (22,000,
+p99 23 ms) already is: past it only burst bandwidth helps (c6in.2xlarge
+bursts above 12.5 Gbps on credits; not measured). The rules' roof is 33,700,
+reached with two boxes.
+
+Not measured: chasers in transit (modelled as on the disc), wanderers and
+standers (modelled as 0 records), burst credits over a ramp and hold.
+
 ## Round 4 (2026-12-13): CPU per player tick; written before the run
 
 The problem (operator: beat the leader's CPU per player tick): Hell Casino
@@ -59,6 +111,37 @@ Players:
   the leader's about 0.9 for visibility, so visibility is the gap. D8 runs
   in an empty network namespace from here (no netfilter); the loopback
   receive stays and is subtracted from BPF when reported.
+
+### Round 4, level 3 (2026-12-13): node-level visibility on Morton AABBs; written before the run
+
+The gap is user space: about 9 µs a player tick against the leader's about
+1.6 (its in-process delivery, 32.03 CPU-ms a tick at 20,000). Three local
+trims (history surveys, phase visibility, the split scan; the split scan
+proved equal to the full scan on 16.9M views) each moved the per-pair work
+rather than removing it. The cells and halos are the AABBs of Morton runs.
+
+- **P5 node visibility** (operator's choice; after Hell Casino's survey turns
+  and shared history): a viewer surveys every 4th tick by its id and on
+  arrival, sending rows for everyone visible; between surveys, rows for those
+  within 50. Membership is computed, never stored a pair: within 150 at the
+  last survey (5 ticks of positions and ids), the band list (150 to 155 then)
+  or the near-enter list. A survey walks the MortonTree and classifies a node
+  by its AABB with the speed cap (a pair closes at most 10 units a tick):
+  inside 150 now and then (the AABB grown by 5 a tick, no player born since)
+  is copied as one row run; outside 155 now and 150 then is skipped; the rest
+  is tested a player. `tools/sim/node_vis.cpp` (the server's MortonTree,
+  every pair and tick against a model client's rules and event stream): 0
+  violations at 600 players (seed 7) and 1,200 (seed 23); planted lanes
+  caught (no speed margin: 1.74M late enters; no born check: 1.27M). At
+  1,200: 324 per-player tests and 438 bulk rows a viewer tick against main's
+  1,180-candidate scan plus two passes over a 1,000-player visible set.
+  Kept when it passes the gate and CPU a player tick falls beyond the spread.
+- Result (desk, empty network namespace, 8,000 holds alternating with main
+  2174926): node 13.70 and 13.11 µs a player tick, main 16.17 and 15.61; mean
+  13.41 against 15.89, −15.6%, beyond the spread. Both pass (node p99 26 and
+  25 ms, main 28 and 27). Official conformance check: CONFORMANT, near 0 of
+  138,879 and far 0 of 622,766 missed, 0 of 40,473 records beyond 155, 0
+  wrong. Kept: `run.sh` runs `--history-vis 3`.
 
 ### Round 4, level 2 (2026-12-13): the serial path to zero, FDB tuned; D8 in an empty network namespace
 

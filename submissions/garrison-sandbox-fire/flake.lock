@@ -20,17 +20,17 @@
     "hidama-logic-language": {
       "flake": false,
       "locked": {
-        "lastModified": 1797177143,
-        "narHash": "sha256-imLH7GoslgK4lrlJ/ZG49asjteFKtZ6H6+MRoEGZhDc=",
+        "lastModified": 1797184983,
+        "narHash": "sha256-LMvcS4Hw5XbMx0NQ9FSrpx6N8K7OVUx2n6QTPr5As8M=",
         "owner": "V-Sekai-fire",
         "repo": "hidama-logic-language",
-        "rev": "9183e66f966a3440bde309dba5bfc1a70a1b18c2",
+        "rev": "7b35d9a166e605b89d4886beb3c3f55b51357c3e",
         "type": "github"
       },
       "original": {
         "owner": "V-Sekai-fire",
         "repo": "hidama-logic-language",
-        "rev": "9183e66f966a3440bde309dba5bfc1a70a1b18c2",
+        "rev": "7b35d9a166e605b89d4886beb3c3f55b51357c3e",
         "type": "github"
       }
     },

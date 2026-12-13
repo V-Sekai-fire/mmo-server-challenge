@@ -1,0 +1,126 @@
+// The capacity model of the core (docs/CORE.md) in 32-bit KHR integers, one program.
+// Chasers (40% of players) aim uniformly over a disc of radius @AIM@ (the bots: 1.5
+// hotspot radii, 300); positions are a lattice of step @STEP@ offset by half a step.
+// A viewer at radius vx (ring weight vx) needs 20 records a second of each chaser
+// within 50 and 5 of each within 150. Wire bytes for n hundred players: chasers 40n;
+// crowd KB/s = 13 (40n)^2 av / p / 1000; headers IP+UDP 28, DATA 21, STATE 9 a
+// 1,395-byte datagram of 105 records; TICK_END 21 B at 20 Hz a player. Ceilings:
+// 12.5 Gbps = 1,562,500 KB/s, and the bot's 100 KB and 100 datagrams a player a second.
+on start:
+  var s = @STEP@
+  var aim = @AIM@
+  var half = 0
+  var a2 = 0
+  var lim = 0
+  var p = 0
+  var nf = 0
+  var ff = 0
+  var tx = 0
+  var ty = 0
+  var d2 = 0
+  var vx = 0
+  var ni = 0
+  var fi = 0
+  var sa = 0
+  var sw = 0
+  var av = 0
+  var epm = 0
+  var hpm = 0
+  half := div(s, 2)
+  a2 := mul(aim, aim)
+  lim := aim
+  branch lt(lim, 150)
+  | lim := 150
+  | lim := lim
+  // lattice points of the aim disc (p) and of one view disc (nf near, ff far)
+  tx := sub(half, lim)
+  while lt(tx, lim):
+    ty := sub(half, lim)
+    while lt(ty, lim):
+      d2 := add(mul(tx, tx), mul(ty, ty))
+      branch le(d2, a2)
+      | p := add(p, 1)
+      | p := p
+      branch le(d2, 2500)
+      | nf := add(nf, 1)
+      | branch le(d2, 22500)
+        | ff := add(ff, 1)
+        | ff := ff
+      ty := add(ty, s)
+    tx := add(tx, s)
+  // each viewer radius: the chasers it sees near and far
+  vx := half
+  while lt(vx, aim):
+    ni := 0
+    fi := 0
+    tx := sub(half, aim)
+    while lt(tx, aim):
+      ty := sub(half, aim)
+      while lt(ty, aim):
+        branch le(add(mul(tx, tx), mul(ty, ty)), a2)
+        | d2 := add(mul(sub(tx, vx), sub(tx, vx)), mul(ty, ty))
+          branch le(d2, 2500)
+          | ni := add(ni, 1)
+          | branch le(d2, 22500)
+            | fi := add(fi, 1)
+            | fi := fi
+        | d2 := d2
+        ty := add(ty, s)
+      tx := add(tx, s)
+    sa := add(sa, mul(vx, add(mul(20, ni), mul(5, fi))))
+    sw := add(sw, vx)
+    vx := add(vx, s)
+  av := div(sa, sw)
+  epm := div(mul(av, 1000), add(mul(20, nf), mul(5, ff)))
+  hpm := div(mul(58, 1000), 1365)
+  log("EDGE {epm} RECORDS {av} HEADER {hpm}")
+  var n = 0
+  var t = 0
+  var crowd = 0
+  var wire = 0
+  var per = 0
+  var dg = 0
+  var cap = 1562500
+  var ceil1 = 0
+  var ease1 = 0
+  var rule = 0
+  var dgrule = 0
+  var c2 = 0
+  var c3 = 0
+  var c4 = 0
+  n := 1
+  while lt(n, 600):
+    t := div(mul(mul(40, n), mul(40, n)), p)
+    crowd := mul(div(mul(div(t, 10), av), 100), 13)
+    wire := add(mul(div(crowd, 1000), add(1000, hpm)), mul(42, n))
+    per := div(mul(wire, 10), n)
+    dg := add(20, div(mul(div(wire, n), 10), 1395))
+    branch le(wire, cap)
+    | ceil1 := n
+    | ceil1 := ceil1
+    branch le(wire, div(cap, 2))
+    | ease1 := n
+    | ease1 := ease1
+    branch le(per, 100000)
+    | rule := n
+    | rule := rule
+    branch le(dg, 100)
+    | dgrule := n
+    | dgrule := dgrule
+    branch le(div(wire, 2), cap)
+    | c2 := n
+    | c2 := c2
+    branch le(div(wire, 3), cap)
+    | c3 := n
+    | c3 := c3
+    branch le(div(wire, 4), cap)
+    | c4 := n
+    | c4 := c4
+    switch n
+    | 180: log("LEADER ghost-town-0xlorenz 18000 {per} 58923")
+    | 200: log("LEADER doorbuster-miniminh 20000 {per} 56221")
+    | 220: log("LEADER hell-casino-spaceghost 22000 {per} 62775")
+    | else: n := n
+    n := add(n, 1)
+  log("CEILING {ceil1} {ease1} {rule} {dgrule}")
+  log("CENSUS {c2} {c3} {c4}")
