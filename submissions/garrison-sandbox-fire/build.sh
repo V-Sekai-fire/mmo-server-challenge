@@ -12,4 +12,7 @@ set -u
 cd "$HERE"
 mkdir -p build
 # -g and frame pointers: symbols and stacks for bpftrace/perf profiling (about 1% cost)
-c++ -std=c++20 -O2 -g -fno-omit-frame-pointer -ffp-contract=off -Wall -o build/garrison-server server/src/*.cpp -lfdb_c -lpthread
+# morton2d_gen.c is generated from Lean (server/lean, Trust-Lean): compiled as C11, as it was proved against
+cc -std=c11 -O2 -g -fno-omit-frame-pointer -Wall -Werror -c server/src/morton2d_gen.c -o build/morton2d_gen.o
+cc -std=c11 -O2 -g -fno-omit-frame-pointer -Wall -Werror -c server/src/scan_run_gen.c -o build/scan_run_gen.o
+c++ -std=c++20 -O2 -g -fno-omit-frame-pointer -ffp-contract=off -Wall -o build/garrison-server server/src/*.cpp build/morton2d_gen.o build/scan_run_gen.o -lfdb_c -lpthread

@@ -8,24 +8,26 @@ procedure of `docs/CORE.md` (Scoring) as the rules give it:
 tools/fly/official.sh <entry ref> [seed]   # seed defaults to 42
 ```
 
-- The scoring box: a `performance-8x` machine with 16 GB (the c6in.2xlarge's
-  8 vCPU and 16 GB), a clean `ubuntu:24.04`. `install.sh` runs as root, then
-  the harness's `ops/tune-linux.sh`, then `setup.sh` if the entry has one, then
-  `build.sh` as a normal user with a 10-minute limit. `run.sh` runs as a normal
-  user with `HOTSPOT_SEED` and `PORT=7000`, restarted fresh for the ramp and
-  for each hold.
-- The load generator: a separate `performance-16x` with the same tuning and the
-  official `tide-bot` from `arjaythedev/mmo-server-challenge`, given the
-  entry's own `terrain.txt`. It reaches the server over Fly's private network,
-  which is IPv6 only; the entry's sockets are dual-stack for this.
+- One machine (`ONE=1`, the default): a `performance-16x` with 32 GB, a clean
+  `ubuntu:24.04`. `install.sh` runs as root, then the harness's
+  `ops/tune-linux.sh`, then `setup.sh` if the entry has one, then `build.sh` as
+  a normal user with a 10-minute limit. `run.sh`, and all it starts
+  (FoundationDB included), is pinned to CPUs 0-7 (the c6in.2xlarge's 8 vCPU);
+  the official `tide-bot` (from `arjaythedev/mmo-server-challenge`, with the
+  entry's `terrain.txt`) to CPUs 8-15; they talk over IPv6 loopback.
+- Two machines (`ONE=0`): a `performance-8x` server and a `performance-16x`
+  load generator over Fly's private network. Its path MTU is 1,370, so the
+  challenge's 1,400-byte datagrams are dropped (score 0 at 1,000; CHANGELOG,
+  capacity round): kept only for when that changes.
 - The procedure: the ramp (1,000 bots, plus 1,000 a minute; a failed step drops
   500 and is judged once more), then 5-minute holds from the ramp's best count,
   stepping down 1,000 until one passes. That count is the score. A step the
   bot reports void (load generator stalled) is rerun once.
 
-Needs `flyctl` signed in (`fly auth login`). Both machines are destroyed on any
-exit, and the script prints how many machines the app still has (0 expected).
-Logs and the summary are kept in `out/fly-official-<time>/`.
+Needs `flyctl` signed in (`fly auth login`), or `FLY_API_TOKEN` set. Both
+machines are destroyed on any exit, and the script prints how many machines the
+app still has (0 expected). Logs and the summary are kept in
+`out/fly-official-<time>/`.
 
 ## Cost
 

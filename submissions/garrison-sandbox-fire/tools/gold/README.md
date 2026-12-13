@@ -31,5 +31,9 @@ Measured 2026-12-12 on the desk, 30 s of 200 players: 1,126,846 pairs and
 and this check finds 1,236 violations. Run backwards, the rule gives exactly the
 sent flags that make a real near pair a violation (tick e not sent: 8 of 16).
 
-CI: `.github/workflows/gold.yml`, on merges to `main` and by hand (about 25
-minutes a mode), not on pull requests.
+CI: `.github/workflows/conformance.yml`, on pushes to `main` and by hand
+(`gold: true`): `gold-capture` (the box and the captured run, cut into pieces
+of every 4th tick, `items … 512 4`) and `gold-check` (every piece, then the
+verdict), each under 10 minutes. All ticks take about 28 CPU-minutes a mode; a
+pair's item carries its whole five-tick window, so every 4th tick still checks
+each kept window in full.

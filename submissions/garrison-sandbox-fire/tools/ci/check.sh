@@ -36,9 +36,9 @@ fi
 if [ "$MODE" = check ]; then
 	bot/tide-bot --port 7000 --seed "$SEED" --bot-seed "$SEED" --transport udp --terrain "$ENTRY/terrain.txt" \
 		--mode check --count 200 --secs 120 >out/bot.log 2>&1 || rc=$?
-elif [ "$MODE" = probe ]; then # up to PROBE_N at the ramp's pace (1,000 a minute), then 60 s judged
+elif [ "$MODE" = probe ]; then # up to PROBE_N, 1,000 every PROBE_STEP_SECS (30: base and candidate fit CI's 10 minutes), then 60 s judged
 	bot/tide-bot --port 7000 --seed "$SEED" --transport udp --terrain "$ENTRY/terrain.txt" --mode hold \
-		--count "$PROBE_N" --secs 60 --start 1000 --step 1000 --step-secs 60 >out/bot.log 2>&1 || rc=$?
+		--count "$PROBE_N" --secs 60 --start 1000 --step 1000 --step-secs "${PROBE_STEP_SECS:-30}" >out/bot.log 2>&1 || rc=$?
 else
 	# shellcheck disable=SC2086
 	bot/tide-bot --port 7000 --seed "$SEED" --transport udp --terrain "$ENTRY/terrain.txt" \
@@ -60,6 +60,12 @@ if [ -n "${PROF:-}" ]; then # the profiler runs while the server does; stop it
 	python3 "$ENTRY/tools/ci/profile_summary.py" out/profile >out/profile/summary.txt
 	cat out/profile/summary.txt
 	{ echo "### BPF profile per ramp step"; echo '```'; cat out/profile/summary.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+	# each CPU's utilization across the tick, a sparkline a CPU, for every window
+	for t in out/profile/t*-online*.txt; do
+		[ -e "$t" ] || continue
+		python3 "$ENTRY/tools/ci/spark.py" "$t" "$(basename "$t" .txt)" >"${t%.txt}.spark" || continue
+		{ echo "#### Utilization across the tick, $(basename "$t" .txt)"; echo '```text'; cat "${t%.txt}.spark"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+	done
 fi
 tail -40 out/bot.log
 grep -E 'warm-up|^tick [0-9]+ \|' out/server.log | head -60 || true

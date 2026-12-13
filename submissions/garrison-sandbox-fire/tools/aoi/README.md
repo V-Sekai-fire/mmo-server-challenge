@@ -47,6 +47,16 @@ server change: `tools/aoi/check.sh <vsrel build>` (`nix build .#vsrel`; its
 3. Step 2: views per sub-sim from the halo boxes' intervals; step 3: the
    phased outer ring. Run the ramp (validation) only after the probe gains.
 
+## The coherent dataflow schedule (round 3)
+
+`dataflow.sh <vsrel bin>`: three blocks in a row; each event is placed only
+when the events it depends on are placed, with no global barrier. Of the 58
+schedules (a brute-force count agrees), 14 have block a on tick 2 while c
+still builds tick-1 views, and none reads a block at the wrong tick. Planted:
+a global barrier allows no run-ahead (0); a tick-2 move that does not wait
+for a neighbour's view gives 36 wrong reads. Schedules are built in
+dependency order, so the search finishes on the fixed heap.
+
 ## Known (2026-12-13): does not finish on the runtime's fixed heap
 
 `.#vsrel` builds the runtime with its own fixed heap (24M words), as the FlowRV

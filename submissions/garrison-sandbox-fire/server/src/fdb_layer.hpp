@@ -89,6 +89,9 @@ class FdbLayer {
 	// pass it cancels its transaction (counted in timeouts and gave_up); the
 	// block's next commit is the next viable entry. Negative: no gate.
 	int64_t wait_left_ns = -1;
+	// The highest version this layer's commits landed at, and when (steady clock ns): a valid read version for the
+	// next commits (they read nothing another writer wrote after it), with no read-version round trip.
+	int64_t committed_max = -1, committed_at_ns = 0;
 	bool timed_wait(struct FDB_future *f); // false: the gate is spent and f is not ready
 	// Read a block's rows back (all its chunks, in order) at a fresh read
 	// version. false: FDB would not answer, even after retries.

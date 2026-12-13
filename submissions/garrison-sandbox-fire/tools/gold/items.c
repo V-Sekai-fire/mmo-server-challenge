@@ -1,7 +1,9 @@
 // The gold check's feed items, from decoded facts (decode.c), in pieces of
 // balanced trees for gold.vsrel's gold_feed (the shape of std/shrubbery.vsrel's
 // lex_feed: [#'pair, left, right] over items, so each tabled call stays small).
-// Usage: items <facts.txt> <out-dir> <items a piece>
+// Usage: items <facts.txt> <out-dir> <items a piece> [every]
+//   every: keep only the pairs whose last tick e, and the records whose tick t, is a multiple of it (default 1,
+//   all). A pair's item carries its own five-tick window, so each kept item is judged on all of it.
 // Items:
 //   [#'vis, e, a, b, ax_e, ay_e, bx_e, by_e, ... ax_e-4, ay_e-4, bx_e-4, by_e-4, s_e, s_e-1, s_e-2, s_e-3]
 //      a pair with both own positions at e-4..e and at most 160 apart at e (a
@@ -70,7 +72,9 @@ static void tree(FILE *f, size_t lo, size_t hi) {
 }
 
 int main(int argc, char **argv) {
-	if (argc != 4) { fprintf(stderr, "usage: items <facts.txt> <out-dir> <items a piece>\n"); return 2; }
+	if (argc != 4 && argc != 5) { fprintf(stderr, "usage: items <facts.txt> <out-dir> <items a piece> [every]\n"); return 2; }
+	uint32_t every = argc == 5 ? (uint32_t)atol(argv[4]) : 1;
+	if (every == 0) every = 1;
 	FILE *fp = fopen(argv[1], "r");
 	if (!fp) { perror(argv[1]); return 1; }
 	size_t piece = (size_t)atol(argv[3]);
@@ -90,6 +94,7 @@ int main(int argc, char **argv) {
 		size_t j = i;
 		while (j < nown && own[j].t == own[i].t) j++;
 		uint32_t e = own[i].t;
+		if (e % every != 0) { i = j; continue; }
 		for (size_t p = i; p < j; p++)
 			for (size_t q = i; q < j; q++) {
 				if (p == q) continue;
@@ -110,6 +115,7 @@ int main(int argc, char **argv) {
 	}
 	// records: every STATE record, with both players' own positions
 	for (size_t i = 0; i < nseen; i++) {
+		if (seen[i].t % every != 0) continue;
 		const F *S = &seen[i], *O = find_own(S->t, S->a), *B = find_own(S->t, S->b);
 		if (!O || !B) {
 			uint32_t go, gb;

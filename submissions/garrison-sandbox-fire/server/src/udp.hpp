@@ -36,6 +36,7 @@ struct Session {
 	int64_t last_rx;
 	uint32_t msgs = 0;
 	size_t bytes = 0;
+	uint64_t counted = 0; // the tick_flush generation msgs and bytes belong to (reset when it is stale)
 	bool kill = false;
 	std::deque<RelOut> out;
 	uint32_t next_seq = 1, recv_next = 1;
@@ -92,6 +93,7 @@ class Udp {
 	std::unordered_map<uint64_t, std::unique_ptr<Session>> sessions_;
 	std::atomic<bool> gso_{true};
 	int64_t last_sweep_ = 0;
+	uint64_t flush_gen_ = 1; // tick_flush's generation: a session's per-tick counters are reset when first used in a new one
 
 	uint64_t cookie(const sockaddr_in6 &a, uint64_t nonce, uint64_t epoch) const;
 	uint64_t epoch() const { return (uint64_t)((now_ns() - t0_) / 1000000000LL / 10); }

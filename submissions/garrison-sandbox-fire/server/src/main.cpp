@@ -111,6 +111,12 @@ int main(int argc, char **argv) {
 	w.plant_slow_ = (uint32_t)atoi(arg(argc, argv, "--plant-slow", "0"));
 	w.plant_split_ = (uint32_t)atoi(arg(argc, argv, "--plant-split", "0")); // tools/gold planted defect
 	w.frames_wait_ = atoi(arg(argc, argv, "--frames-wait", "1")) != 0;
+	w.fdb_rv_chain_ = atoi(arg(argc, argv, "--fdb-rv-chain", "0")) != 0;
+	w.history_vis_ = atoi(arg(argc, argv, "--history-vis", "0")) != 0;
+	if (w.history_vis_ && w.frames_wait_) { // a refused tick rolls views back, and history mode keeps none to roll
+		fprintf(stderr, "--history-vis 1 needs --frames-wait 0\n");
+		return 1;
+	}
 	w.fdb_budget_ms_ = atoi(arg(argc, argv, "--fdb-budget-ms", "0"));
 	w.early_release_ = atoi(arg(argc, argv, "--early-release", "0")) != 0;
 	if (w.audit_ || fdb.inject_every || fdb.no_retry)

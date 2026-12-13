@@ -46,6 +46,8 @@ done
 cd "$HERE"
 # GARRISON_FLAGS: extra server flags for our own fault lanes (tools/lanes); the harness never sets it.
 # shellcheck disable=SC2086
-build/garrison-server --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 ${GARRISON_FLAGS:-} &
+# GARRISON_FLAGS come first: the server takes a flag's first occurrence, so they override the defaults after them.
+# shellcheck disable=SC2086
+build/garrison-server ${GARRISON_FLAGS:-} --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 &
 SRV_PID=$!
 wait "$SRV_PID"

@@ -270,6 +270,11 @@ bool FdbLayer::finish(BlockTxn &b) {
 		}
 		if (!e) {
 			ok = true;
+			int64_t cv = -1;
+			if (!fdb_transaction_get_committed_version(b.tr_, &cv) && cv > committed_max) {
+				committed_max = cv;
+				committed_at_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			}
 			break;
 		}
 		if (e == 1031 || e == 1025) { // timed out, or cancelled at the tick's gate: no retry

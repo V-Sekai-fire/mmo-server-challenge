@@ -34,15 +34,19 @@ class TickPool {
 		for (auto &w : workers_) w.join();
 	}
 	int threads() const { return threads_; }
-	// fn(lo, hi, thread) over [0, n) split evenly over the cores (at most n
-	// shares); returns when every share is done. The split never changes an
-	// answer: each element is its own work.
+	// fn(lo, hi, thread) over [0, n): every thread claims the next chunk of about n / (16 * threads) elements
+	// from a shared counter until none is left, so a thread that finishes early takes more (the hotspot crowd's
+	// viewers cost far more than the rest, and an even split waited on the slowest share); returns when every
+	// chunk is done. A thread may get several chunks; the split never changes an answer: each element is its
+	// own work.
 	void parallel_for(size_t n, const std::function<void(size_t, size_t, int)> &fn) {
 		if (n == 0) return;
 		size_t parts = std::min<size_t>((size_t)threads_, n);
 		if (parts <= 1) return fn(0, n, 0);
 		n_ = n;
 		parts_ = (int)parts;
+		grain_ = std::max<size_t>(1, n / ((size_t)threads_ * 16));
+		next_.store(0, std::memory_order_relaxed);
 		fn_ = &fn;
 		arrived_.store(0, std::memory_order_relaxed);
 		gen_.fetch_add(1, std::memory_order_acq_rel);
@@ -56,7 +60,8 @@ class TickPool {
 	std::vector<std::thread> workers_;
 	std::atomic<uint32_t> gen_{0}, arrived_{0};
 	std::atomic<bool> stop_{false};
-	size_t n_ = 0;
+	size_t n_ = 0, grain_ = 1;
+	std::atomic<size_t> next_{0};
 	int parts_ = 1;
 	const std::function<void(size_t, size_t, int)> *fn_ = nullptr;
 	static void pause() {
@@ -66,8 +71,8 @@ class TickPool {
 	}
 	void share(int t) {
 		if (t >= parts_) return;
-		size_t lo = n_ * (size_t)t / (size_t)parts_, hi = n_ * (size_t)(t + 1) / (size_t)parts_;
-		if (lo < hi) (*fn_)(lo, hi, t);
+		for (size_t lo; (lo = next_.fetch_add(grain_, std::memory_order_relaxed)) < n_;)
+			(*fn_)(lo, std::min(n_, lo + grain_), t);
 	}
 	void work(int t) {
 		uint32_t seen = 0;

@@ -1,5 +1,12 @@
 #include <unordered_map>
 #include "world.hpp"
+#include "morton_tree.hpp"
+// scan_run_gen.h is C11 (uint32_t *restrict buffers); C++ spells restrict __restrict.
+#define restrict __restrict
+extern "C" {
+#include "scan_run_gen.h"
+}
+#undef restrict
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -21,6 +28,25 @@ static double ms_since(std::chrono::steady_clock::time_point t) {
 
 static std::pair<size_t, size_t> cell_xy(float x, float y) {
 	return {std::min((size_t)(x / CELL), GRID - 1), std::min((size_t)(y / CELL), GRID - 1)};
+}
+
+// A cell's key is its Morton code (x in the even bits, y in the odd): sorted by it, the players of a square of
+// cells are one run, so the blocks cut from the sorted players are Morton ranges, compact instead of row strips
+// (tools/aoi: straddling pairs 60 to 36 in 2D). GRID is 400, so 9 bits an axis and MCELLS codes.
+constexpr size_t MBITS = 9, MCELLS = (size_t)1 << (2 * MBITS);
+static_assert(GRID <= ((size_t)1 << MBITS), "a cell coordinate fits MBITS bits");
+static uint32_t morton(size_t cx, size_t cy) { return morton2d((uint32_t)cx, (uint32_t)cy); }
+static std::pair<size_t, size_t> unmorton(uint32_t m) {
+	uint32_t x, y;
+	morton2d_inverse(m, x, y);
+	return {x, y};
+}
+
+// A coordinate in 1/64 units, as scan_run takes it (GarrisonScan.lean: rounded, so a distance moves by at most
+// 0.0111; the thresholds there lean safe).
+static uint32_t quantize(float x) {
+	float s = x * 64.0f;
+	return s <= 0.0f ? 0u : s >= 640000.0f ? 640000u : (uint32_t)lrintf(s);
 }
 
 static size_t stock_cell(float x, float y) {
@@ -53,7 +79,7 @@ static std::string clean_name(const std::string &name, uint32_t id) {
 
 World::World(uint64_t seed, TerrainMap map, Udp &udp, FdbLayer &fdb, TickPool &pool, int blocks, int reach, bool plant)
     : udp_(udp), fdb_(fdb), pool_(pool), blocks_(blocks < 1 ? 1 : blocks), reach_(reach), plant_(plant), scratch_((size_t)pool.threads()), map_(std::move(map)), rng_{seed ^ 0xA5A55A5ADEADBEEFull ^ now_nanos()},
-      start_(GRID * GRID + 1, 0), stock_(STOCK_GRID * STOCK_GRID, 1.0f), big_(seed, map_),
+      start_(MCELLS + 1, 0), stock_(STOCK_GRID * STOCK_GRID, 1.0f), big_(seed, map_),
       server_best_(game().species.size(), 0) {
 	for (auto &z : zone_frenzy_) z.next_start = 600 + rng_.below(1200);
 }
@@ -676,17 +702,24 @@ void World::encode_and_grid() {
 				continue;
 			}
 			auto [cx, cy] = cell_xy(xs_[i], ys_[i]);
-			keys_[i] = ((uint64_t)(cy * GRID + cx) << 32) | i;
+			keys_[i] = ((uint64_t)morton(cx, cy) << 32) | i;
 		}
 	});
-	std::sort(keys_.begin(), keys_.end());
+	// One sort primitive with fixed work: a parallel LSD radix sort on the Morton half of each key, 4 passes of 8
+	// bits. The keys come in slot order (key = morton << 32 | slot, dead slots all ones), and each pass is stable,
+	// so the result is exactly the keys' full order. Each thread counts and scatters its own slice; the only
+	// sequential step is the 256-by-threads prefix sum.
+	radix_sort_morton(keys_, sort_seq_);
 	keys_.resize(online);
 	size_t m = keys_.size();
 	items_.resize(m), px_.resize(m), py_.resize(m), gid_.resize(m), fl_.resize(m);
+	qx_.resize(m), qy_.resize(m), due_.resize(m), srec_.resize(m);
 	pool_.parallel_for(m, [&](size_t lo, size_t hi, int) {
 		for (size_t j = lo; j < hi; j++) {
 			uint32_t q = (uint32_t)keys_[j];
 			items_[j] = q, px_[j] = xs_[q], py_[j] = ys_[q], gid_[j] = ids_[q];
+			srec_[j] = recs_[q];
+			qx_[j] = quantize(xs_[q]), qy_[j] = quantize(ys_[q]), due_[j] = (tick + ids_[q]) % FAR_EVERY == 0;
 			uint8_t f = 0;
 			if (changed_[q]) f |= FL_CHANGED;
 			if (chat_idx_[q] != NONE) f |= FL_CHAT;
@@ -694,7 +727,11 @@ void World::encode_and_grid() {
 			fl_[j] = f;
 		}
 	});
-	pool_.parallel_for(GRID * GRID + 1, [&](size_t lo, size_t hi, int) {
+	tree_.build((uint32_t)m, [&](uint32_t j) { return (uint32_t)(keys_[j] >> 32); }, px_.data(), py_.data());
+	chatters_.clear(); // this tick's chatters: build_view reads chat from them, not from the phased scan
+	for (size_t j = 0; j < m; j++)
+		if (fl_[j] & FL_CHAT) chatters_.push_back(items_[j]);
+	pool_.parallel_for(MCELLS + 1, [&](size_t lo, size_t hi, int) {
 		size_t j = (size_t)(std::lower_bound(keys_.begin(), keys_.end(), (uint64_t)lo << 32) - keys_.begin());
 		for (size_t c = lo; c < hi; c++) {
 			while (j < m && (keys_[j] >> 32) < c) j++;
@@ -725,7 +762,7 @@ void World::colour_blocks() {
 				continue;
 			}
 			auto [cx, cy] = cell_xy(xs_[i], ys_[i]);
-			bkeys_[i] = ((uint64_t)(cy * GRID + cx) << 32) | i;
+			bkeys_[i] = ((uint64_t)morton(cx, cy) << 32) | i;
 		}
 	});
 	std::sort(bkeys_.begin(), bkeys_.end());
@@ -765,14 +802,26 @@ void World::colour_blocks() {
 		contact[(size_t)h] |= 1ull << c, contact[(size_t)c] |= 1ull << h;
 	}
 	block_colour_.assign((size_t)total, 0);
-	auto row_of = [&](size_t j) { return (int64_t)((bkeys_[j] >> 32) / GRID); };
+	// A block's cells' bounding box (blocks are Morton ranges, not row strips): two blocks may touch the same
+	// row when their boxes are within the reach on both axes.
+	struct Box {
+		int64_t x0 = INT64_MAX, y0 = INT64_MAX, x1 = INT64_MIN, y1 = INT64_MIN;
+	};
+	std::vector<Box> box((size_t)total);
+	if (reach_ > 0)
+		for (size_t b = 0; b < (size_t)blocks_used; b++)
+			for (size_t j = block_start_[b]; j < block_start_[b + 1]; j++) {
+				auto [cx, cy] = unmorton((uint32_t)(bkeys_[j] >> 32));
+				Box &x = box[b];
+				x.x0 = std::min(x.x0, (int64_t)cx), x.x1 = std::max(x.x1, (int64_t)cx);
+				x.y0 = std::min(x.y0, (int64_t)cy), x.y1 = std::max(x.y1, (int64_t)cy);
+			}
 	auto conflicts = [&](size_t a, size_t b) {
 		if ((contact[a] >> b) & 1) return true; // a crossing joins them (the AVBD rule: no contact inside a colour)
 		if (block_start_[a] == block_start_[a + 1] || block_start_[b] == block_start_[b + 1]) return false;
 		if (reach_ <= 0) return false; // each player writes only its own row; cells are never split
-		int64_t a0 = row_of(block_start_[a]), a1 = row_of(block_start_[a + 1] - 1);
-		int64_t b0 = row_of(block_start_[b]), b1 = row_of(block_start_[b + 1] - 1);
-		return a0 <= b1 + reach_ && b0 <= a1 + reach_;
+		const Box &p = box[a], &q = box[b];
+		return p.x0 <= q.x1 + reach_ && q.x0 <= p.x1 + reach_ && p.y0 <= q.y1 + reach_ && q.y0 <= p.y1 + reach_;
 	};
 	colours = 1;
 	for (size_t b = 0; b < (size_t)total; b++) {
@@ -878,7 +927,12 @@ void World::commit_start() {
 		std::vector<size_t> mine;
 		for (size_t b = 0; b < (size_t)blocks_total_; b++)
 			if (block_colour_[b] == c) mine.push_back(b);
-		colour_rv_ = fdb_.read_version(); // the colour's snapshot
+		// the colour's snapshot: with --fdb-rv-chain, the newest version our own commits landed at (fresher than 2 s:
+		// FDB keeps 5), so a colour after the first, and a tick after a committed one, skip the read-version round trip
+		if (fdb_rv_chain_ && fdb_.committed_max >= 0 &&
+		    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() - fdb_.committed_at_ns < 2'000'000'000LL)
+			colour_rv_ = fdb_.committed_max;
+		else colour_rv_ = fdb_.read_version();
 		pool_.parallel_for(mine.size(), [&](size_t lo, size_t hi, int) {
 			for (size_t q = lo; q < hi; q++) run_block(mine[q]);
 		});
@@ -917,14 +971,88 @@ bool World::commit_finish() {
 
 // Fan-out: every view is its own, so each core builds a share (while the
 // tick's last commits are in flight), then each core sends a share (after).
+// Stable LSD radix sort of `k` by bits 32..63 (4 passes of 8 bits), `tmp` as the other buffer.
+void World::radix_sort_morton(std::vector<uint64_t> &k, std::vector<uint64_t> &tmp) {
+	const size_t n = k.size();
+	tmp.resize(n);
+	const size_t T = (size_t)std::max(1, pool_.threads());
+	auto &cnt = radix_cnt_; // [T][256]
+	cnt.assign(T * 256, 0);
+	uint64_t *src = k.data(), *dst = tmp.data();
+	for (int pass = 0; pass < 4; pass++) {
+		const int sh = 32 + 8 * pass;
+		std::fill(cnt.begin(), cnt.end(), 0);
+		pool_.parallel_for(T, [&](size_t lo, size_t hi, int) { // slice t: [n * t / T, n * (t + 1) / T)
+			for (size_t t = lo; t < hi; t++) {
+				uint32_t *c = &cnt[t * 256];
+				for (size_t i = n * t / T, e = n * (t + 1) / T; i < e; i++) c[(src[i] >> sh) & 255]++;
+			}
+		});
+		uint32_t at = 0; // bucket-major, then slice: keeps the pass stable
+		for (size_t d = 0; d < 256; d++)
+			for (size_t t = 0; t < T; t++) {
+				uint32_t c = cnt[t * 256 + d];
+				cnt[t * 256 + d] = at;
+				at += c;
+			}
+		pool_.parallel_for(T, [&](size_t lo, size_t hi, int) {
+			for (size_t t = lo; t < hi; t++) {
+				uint32_t *c = &cnt[t * 256];
+				for (size_t i = n * t / T, e = n * (t + 1) / T; i < e; i++) dst[c[(src[i] >> sh) & 255]++] = src[i];
+			}
+		});
+		std::swap(src, dst);
+	}
+	// 4 passes: the sorted keys are back in k
+}
+
 void World::build_views() {
-	live_.clear();
-	for (size_t v = 0; v < alive_.size(); v++)
-		if (alive_[v]) live_.push_back(v);
+	live_.assign(items_.begin(), items_.end()); // the alive players in Morton order: neighbours read the same runs
+	if (history_vis_) {
+		snapshot();
+		if (survey_.size() < alive_.size()) survey_.resize(alive_.size());
+		if (due1_.size() < items_.size()) due1_.assign(items_.size(), 1);
+	}
 	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
 		Scratch &sc = scratch_[(size_t)th];
-		for (size_t k = lo; k < hi; k++) build_view(live_[k], sc);
+		for (size_t k = lo; k < hi; k++)
+			if (history_vis_) build_view_history(live_[k], sc);
+			else build_view(live_[k], sc);
 	});
+}
+
+// This tick's positions, by slot and in Morton order with the tree, for the next HIST ticks' surveys.
+void World::snapshot() {
+	Snap &h = hist_[tick % HIST];
+	h.tick = tick;
+	size_t n = alive_.size();
+	h.x.assign(xs_.begin(), xs_.begin() + (long)n), h.y.assign(ys_.begin(), ys_.begin() + (long)n);
+	h.id.resize(n);
+	for (size_t i = 0; i < n; i++) h.id[i] = alive_[i] ? ids_[i] : 0;
+	h.items = items_, h.gid = gid_, h.px = px_, h.py = py_, h.tree = tree_;
+}
+
+// Whether player q (id) was visible at survey s: within 150 then (its position from the history), or on the band.
+bool World::member(const Survey &s, uint32_t q, uint32_t id) const {
+	if (s.tick == UINT32_MAX || tick - s.tick >= HIST) return false;
+	const Snap &h = hist_[s.tick % HIST];
+	if (h.tick != s.tick || q >= h.id.size() || h.id[q] != id) return false;
+	float dx = h.x[q] - s.x, dy = h.y[q] - s.y;
+	if (dx * dx + dy * dy <= AOI * AOI) return true;
+	return std::binary_search(s.band.begin(), s.band.end(), std::make_pair(q, id));
+}
+
+// The fixed-point keep test of scan_run2 (decide1 in server/lean/GarrisonScan.lean), so that the leave pass and
+// the survey agree on who is within 155.
+static bool keep_q(uint32_t vx, uint32_t vy, uint32_t px, uint32_t py) {
+	uint32_t dx = vx < px ? px - vx : vx - px, dy = vy < py ? py - vy : vy - py;
+	if (dx > 9920u || dy > 9920u) return false;
+	return dx * dx + dy * dy <= 98406400u;
+}
+static bool near_q(uint32_t vx, uint32_t vy, uint32_t px, uint32_t py) {
+	uint32_t dx = vx < px ? px - vx : vx - px, dy = vy < py ? py - vy : vy - py;
+	if (dx > 9920u || dy > 9920u) return false;
+	return dx * dx + dy * dy <= 10252804u;
 }
 
 void World::send_views() {
@@ -958,33 +1086,46 @@ void World::build_view(size_t v, Scratch &sc) {
 	uint64_t was = (uint64_t)sc.gen << 32, kept = (uint64_t)(sc.gen + 1) << 32;
 	View &view = views_[v];
 	for (auto [idx, id] : view.vis) stamp_[idx] = was | id;
-	sends_.clear(), enters_.clear(), chat_from_.clear(), view.vis_new.clear();
+	auto &sends_k = sc.sends_k;
+	sends_.clear(), sends_k.clear(), enters_.clear(), chat_from_.clear(), view.vis_new.clear();
 	float vx = xs_[v], vy = ys_[v];
-	const float R = AOI_KEEP;
-	size_t y0 = cell_xy(0, std::max(vy - R, 0.0f)).second, y1 = cell_xy(0, std::max(vy + R, 0.0f)).second;
-	for (size_t gy = y0; gy <= y1; gy++) {
-		float top = (float)gy * CELL, bot = (float)(gy + 1) * CELL;
-		float dy = vy < top ? top - vy : vy > bot ? vy - bot : 0.0f;
-		if (dy > R) continue;
-		float w = std::sqrt(R * R - dy * dy) + 0.01f;
-		size_t x0 = cell_xy(std::max(vx - w, 0.0f), 0).first, x1 = cell_xy(std::max(vx + w, 0.0f), 0).first;
-		size_t row = gy * GRID, a = start_[row + x0], b = start_[row + x1 + 1];
-		for (size_t k = a; k < b; k++) {
-			float ddx = px_[k] - vx, ddy = py_[k] - vy, d2 = ddx * ddx + ddy * ddy;
-			if (d2 > AOI_KEEP * AOI_KEEP) continue;
-			uint32_t q = items_[k];
-			if (q == v) continue;
-			uint32_t id = gid_[k];
-			if (plant_split_ && split_pair(ids_[v], id)) continue; // planted split brain: this pair never sees each other
-			bool seen = stamp_[q] == (was | id);
-			if (!seen && d2 > AOI * AOI) continue;
-			stamp_[q] = kept | id;
-			view.vis_new.push_back({q, id});
-			uint8_t f = fl_[k];
-			if (!seen) enters_.push_back(q), sends_.push_back(q);
-			else if (d2 <= NEAR * NEAR || (f & (FL_CHANGED | FL_DUE))) sends_.push_back(q);
-			if ((f & FL_CHAT) && d2 <= AOI * AOI) chat_from_.push_back(q);
-		}
+	// The candidates: the runs of Morton-sorted players the radix tree's AABB query returns for the viewer's box
+	// (morton_tree.hpp, the port of contract-spatial-oracle's pbvh query), filtered here by exact distance.
+	// The outer ring is phased (tools/aoi step 3): a candidate beyond NEAR is taken only when due, before its
+	// stamp is touched; a visible one not taken is carried (kept, not sent) below, as entering and leaving may
+	// take up to FAR_EVERY ticks (docs/CORE.md). Chat comes from this tick's chatters, due or not.
+	// Each run goes through scan_run (scan_run_gen.c, generated from server/lean/GarrisonScan.lean through
+	// Trust-Lean): on fixed-point positions it keeps a player within 155 that is near or due and writes its index,
+	// with bit 31 when near and bit 30 when within 150. Here only the kept players are touched.
+	const uint32_t qvx = quantize(vx), qvy = quantize(vy);
+	auto &words = sc.words;
+	// scan_run2 (the same words, in two passes so the compiler vectorizes the first) stores a word for every
+	// candidate: the runs are disjoint, so nw + (b - a) never passes items_.size()
+	if (words.size() < items_.size()) words.resize(items_.size());
+	if (sc.scan_tmp.size() < items_.size()) sc.scan_tmp.resize(items_.size());
+	uint32_t nw = 0;
+	tree_.query(vx - AOI_KEEP, vy - AOI_KEEP, vx + AOI_KEEP, vy + AOI_KEEP, [&](uint32_t a, uint32_t b) {
+		nw = scan_run2(qvx, qvy, a, b, qx_.data(), qy_.data(), due_.data(), words.data(), nw, sc.scan_tmp.data());
+	});
+	for (uint32_t i = 0; i < nw; i++) {
+		uint32_t w = words[i], k = w & 0x3fffffffu;
+		bool enter = (w & 0x40000000u) != 0;
+		uint32_t q = items_[k];
+		if (q == v) continue;
+		uint32_t id = gid_[k];
+		if (plant_split_ && split_pair(ids_[v], id)) continue; // planted split brain: this pair never sees each other
+		bool seen = stamp_[q] == (was | id);
+		if (!seen && !enter) continue; // 150 to 155 and not yet visible: not entered
+		stamp_[q] = kept | id;
+		view.vis_new.push_back({q, id});
+		if (!seen) enters_.push_back(q);
+		sends_.push_back(q), sends_k.push_back(k); // near or due: sent
+	}
+	for (uint32_t q : chatters_) { // chat from every chatter within AOI, due or not
+		if (q == v) continue;
+		if (plant_split_ && split_pair(ids_[v], ids_[q])) continue;
+		float ddx = xs_[q] - vx, ddy = ys_[q] - vy;
+		if (ddx * ddx + ddy * ddy <= AOI * AOI) chat_from_.push_back(q);
 	}
 	if (chat_idx_[v] != NONE) chat_from_.push_back((uint32_t)v);
 	Buf &out = view.out;
@@ -998,7 +1139,18 @@ void World::build_view(size_t v, Scratch &sc) {
 		size_t m = std::min(STATE_MAX_RECORDS, sends_.size() - i);
 		size_t a = begin(st, op::S_STATE);
 		put(st, tick), put(st, (uint16_t)m);
-		for (size_t j = i; j < i + m; j++) st.insert(st.end(), recs_[sends_[j]].begin(), recs_[sends_[j]].end());
+		// the same rows in the same order as one copy a record by player index, but as runs: players
+		// consecutive in Morton order are consecutive in srec_, so each run is one memcpy
+		size_t at = st.size();
+		st.resize(at + m * STATE_RECORD);
+		uint8_t *dst = st.data() + at;
+		for (size_t j = i; j < i + m;) {
+			size_t r = j + 1;
+			while (r < i + m && sends_k[r] == sends_k[r - 1] + 1) r++;
+			std::memcpy(dst, srec_[sends_k[j]].data(), (r - j) * STATE_RECORD);
+			dst += (r - j) * STATE_RECORD;
+			j = r;
+		}
 		end(st, a);
 	}
 	bobs_.clear();
@@ -1014,6 +1166,10 @@ void World::build_view(size_t v, Scratch &sc) {
 	size_t leaves_at = SIZE_MAX, nleave = 0;
 	for (auto [idx, id] : view.vis) {
 		if (stamp_[idx] == (kept | id)) continue;
+		if (alive_[idx] && ids_[idx] == id && (tick + id) % FAR_EVERY != 0) { // not due, so maybe not taken: carried
+			view.vis_new.push_back({idx, id});
+			continue;
+		}
 		if (leaves_at == SIZE_MAX || nleave == LEAVE_UDP_IDS) {
 			if (leaves_at != SIZE_MAX) patch_count(out, leaves_at, (uint16_t)nleave), end(out, leaves_at);
 			leaves_at = begin(out, op::S_LEAVE);
@@ -1033,6 +1189,144 @@ void World::build_view(size_t v, Scratch &sc) {
 	put(st, tick), put(st, move_seq_[v]), put(st, vx), put(st, vy), st.push_back(states_[v]), st.push_back(layers_[v]);
 	end(st, a);
 	std::swap(view.vis, view.vis_new);
+}
+
+
+void World::build_view_history(size_t v, Scratch &sc) {
+	auto &sends_ = sc.sends, &enters_ = sc.enters, &chat_from_ = sc.chat_from;
+	auto &sends_k = sc.sends_k;
+	auto &bobs_ = sc.bobs;
+	View &view = views_[v];
+	Survey &S = survey_[v];
+	const uint32_t vid = ids_[v];
+	const bool fresh = S.id != vid || S.tick == UINT32_MAX || tick - S.tick >= HIST;
+	const bool survey = fresh || (tick + vid) % FAR_EVERY == 0;
+	sends_.clear(), sends_k.clear(), enters_.clear(), chat_from_.clear(), sc.leaves.clear();
+	float vx = xs_[v], vy = ys_[v];
+	const uint32_t qvx = quantize(vx), qvy = quantize(vy);
+	if (survey) {
+		// the circle now: every player within 155 (scan_run2 with every player due), bit 30 within 150
+		auto &words = sc.words;
+		if (words.size() < items_.size()) words.resize(items_.size());
+		if (sc.scan_tmp.size() < items_.size()) sc.scan_tmp.resize(items_.size());
+		uint32_t nw = 0;
+		tree_.query(vx - AOI_KEEP, vy - AOI_KEEP, vx + AOI_KEEP, vy + AOI_KEEP, [&](uint32_t a, uint32_t b) {
+			nw = scan_run2(qvx, qvy, a, b, qx_.data(), qy_.data(), due1_.data(), words.data(), nw, sc.scan_tmp.data());
+		});
+		sc.band.clear();
+		for (uint32_t i = 0; i < nw; i++) {
+			uint32_t w = words[i], k = w & 0x3fffffffu;
+			bool enter = (w & 0x40000000u) != 0;
+			uint32_t q = items_[k];
+			if (q == v) continue;
+			uint32_t id = gid_[k];
+			if (plant_split_ && split_pair(ids_[v], id)) continue;
+			bool was = !fresh && member(S, q, id);
+			if (!enter && !was) continue; // 150 to 155 and not a member: not entered
+			if (!was) enters_.push_back(q);
+			if (!enter) sc.band.push_back({q, id});
+			sends_.push_back(q), sends_k.push_back(k);
+		}
+		// the leaves: members of the last survey (its circle over that tick's positions, and its band) that are
+		// gone, respawned, or now beyond 155 (a member stays visible within 155)
+		if (!fresh) {
+			const Snap &h = hist_[S.tick % HIST];
+			h.tree.query(S.x - AOI_KEEP, S.y - AOI_KEEP, S.x + AOI_KEEP, S.y + AOI_KEEP, [&](uint32_t a, uint32_t b) {
+				for (uint32_t k = a; k < b; k++) {
+					uint32_t q = h.items[k], id = h.gid[k];
+					if (q == v) continue;
+					if (plant_split_ && split_pair(ids_[v], id)) continue;
+					float dx = h.px[k] - S.x, dy = h.py[k] - S.y;
+					bool m = dx * dx + dy * dy <= AOI * AOI || std::binary_search(S.band.begin(), S.band.end(), std::make_pair(q, id));
+					if (!m) continue;
+					bool still = q < alive_.size() && alive_[q] && ids_[q] == id && keep_q(qvx, qvy, quantize(xs_[q]), quantize(ys_[q]));
+					if (!still) sc.leaves.push_back(id);
+				}
+			});
+		}
+		std::sort(sc.band.begin(), sc.band.end());
+		S.tick = tick, S.id = vid, S.x = vx, S.y = vy;
+		S.band.swap(sc.band);
+	} else {
+		// members of the last survey within 50 now
+		tree_.query(vx - NEAR, vy - NEAR, vx + NEAR, vy + NEAR, [&](uint32_t a, uint32_t b) {
+			for (uint32_t k = a; k < b; k++) {
+				uint32_t q = items_[k];
+				if (q == v) continue;
+				if (!near_q(qvx, qvy, qx_[k], qy_[k])) continue;
+				uint32_t id = gid_[k];
+				if (plant_split_ && split_pair(ids_[v], id)) continue;
+				if (!member(S, q, id)) continue;
+				sends_.push_back(q), sends_k.push_back(k);
+			}
+		});
+		// a run is in Morton order; the frames copy runs of consecutive indices
+	}
+	std::sort(sends_k.begin(), sends_k.end());
+	sends_.resize(sends_k.size());
+	for (size_t i = 0; i < sends_k.size(); i++) sends_[i] = items_[sends_k[i]];
+	for (uint32_t q : chatters_) { // chat from every chatter within AOI, due or not
+		if (q == v) continue;
+		if (plant_split_ && split_pair(ids_[v], ids_[q])) continue;
+		float ddx = xs_[q] - vx, ddy = ys_[q] - vy;
+		if (ddx * ddx + ddy * ddy <= AOI * AOI) chat_from_.push_back(q);
+	}
+	if (chat_idx_[v] != NONE) chat_from_.push_back((uint32_t)v);
+	Buf &out = view.out;
+	for (uint32_t q : enters_) {
+		size_t a = begin(out, op::S_INFO);
+		put(out, ids_[q]), put_str(out, names_[q]);
+		end(out, a);
+	}
+	Buf &st = view.unrel;
+	for (size_t i = 0; i < sends_.size(); i += STATE_MAX_RECORDS) {
+		size_t m = std::min(STATE_MAX_RECORDS, sends_.size() - i);
+		size_t a = begin(st, op::S_STATE);
+		put(st, tick), put(st, (uint16_t)m);
+		// the same rows in the same order as one copy a record by player index, but as runs: players
+		// consecutive in Morton order are consecutive in srec_, so each run is one memcpy
+		size_t at = st.size();
+		st.resize(at + m * STATE_RECORD);
+		uint8_t *dst = st.data() + at;
+		for (size_t j = i; j < i + m;) {
+			size_t r = j + 1;
+			while (r < i + m && sends_k[r] == sends_k[r - 1] + 1) r++;
+			std::memcpy(dst, srec_[sends_k[j]].data(), (r - j) * STATE_RECORD);
+			dst += (r - j) * STATE_RECORD;
+			j = r;
+		}
+		end(st, a);
+	}
+	bobs_.clear();
+	for (uint32_t q : sends_)
+		if (bob_[q].first || bob_[q].second) bobs_.push_back({ids_[q], bob_[q]});
+	for (size_t i = 0; i < bobs_.size(); i += BOBBERS_MAX) {
+		size_t m = std::min(BOBBERS_MAX, bobs_.size() - i);
+		size_t a = begin(st, op::S_BOBBERS);
+		put(st, tick), put(st, (uint16_t)m);
+		for (size_t j = i; j < i + m; j++) put(st, bobs_[j].first), put(st, bobs_[j].second.first), put(st, bobs_[j].second.second);
+		end(st, a);
+	}
+	size_t leaves_at = SIZE_MAX, nleave = 0;
+	for (uint32_t id : sc.leaves) {
+		if (leaves_at == SIZE_MAX || nleave == LEAVE_UDP_IDS) {
+			if (leaves_at != SIZE_MAX) patch_count(out, leaves_at, (uint16_t)nleave), end(out, leaves_at);
+			leaves_at = begin(out, op::S_LEAVE);
+			put(out, tick), put<uint16_t>(out, 0);
+			nleave = 0;
+		}
+		put(out, id);
+		nleave++;
+	}
+	if (leaves_at != SIZE_MAX) patch_count(out, leaves_at, (uint16_t)nleave), end(out, leaves_at);
+	for (uint32_t q : chat_from_) {
+		size_t a = begin(out, op::S_CHAT);
+		put(out, ids_[q]), put_str(out, chats_[chat_idx_[q]]);
+		end(out, a);
+	}
+	size_t a = begin(st, op::S_TICK_END);
+	put(st, tick), put(st, move_seq_[v]), put(st, vx), put(st, vy), st.push_back(states_[v]), st.push_back(layers_[v]);
+	end(st, a);
 }
 
 void World::step() {

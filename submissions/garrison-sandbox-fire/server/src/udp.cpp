@@ -142,8 +142,12 @@ void Udp::poll_until(int64_t deadline_ns, NetHandler &h) {
 			last_sweep_ = now;
 			sweep(h);
 		}
-		if (now >= deadline_ns) return;
-		int ms = (int)((deadline_ns - now + 999'999) / 1'000'000);
+		// A late tick still drains every ready socket once (a zero wait) before it returns: returning first
+		// starves the receive while the server runs behind, the socket buffers overflow, every session's
+		// last_rx goes stale and all of them time out together (round 3, seed 19), and a USE waits unread
+		// (the late USE answers).
+		bool late = now >= deadline_ns;
+		int ms = late ? 0 : (int)((deadline_ns - now + 999'999) / 1'000'000);
 		if (ms > 20) ms = 20;
 		int k = epoll_wait(ep_, evs, 32, ms);
 		for (int e = 0; e < k; e++) {
@@ -169,6 +173,7 @@ void Udp::poll_until(int64_t deadline_ns, NetHandler &h) {
 				if (r < 64) break;
 			}
 		}
+		if (late) return;
 	}
 }
 
@@ -196,7 +201,7 @@ void Udp::sweep(NetHandler &h) {
 }
 
 void Udp::tick_flush() {
-	for (auto &[k, s] : sessions_) s->msgs = 0, s->bytes = 0;
+	flush_gen_++; // O(1): each session resets its counters when it next receives (a walk over every session was serial)
 }
 
 static uint64_t u64at(const uint8_t *d) {
@@ -301,6 +306,7 @@ void Udp::on_datagram(int si, const uint8_t *d, size_t n, const sockaddr_in6 &fr
 			p += len;
 		}
 		s->last_rx = now_ns();
+		if (s->counted != flush_gen_) s->counted = flush_gen_, s->msgs = 0, s->bytes = 0;
 		s->bytes += n;
 		bool ok = s->bytes <= MAX_BYTES_PER_TICK;
 		while (!s->out.empty() && s->out.front().seq < ack) {
