@@ -12,6 +12,19 @@ on:
         description: also run the ramp
         type: boolean
         default: true
+      probe:
+        description: training probe, players held at a fixed load on 8 seeds (0 = off)
+        default: "0"
+      base:
+        description: the probe's base ref, run on the same runner as this ref
+        default: main
+      seeds:
+        description: the probe's seeds, a JSON list (tools/frontier/seeds.cpp picks a level's 8)
+        default: "[1, 2, 3, 4, 5, 6, 7, 8]"
+      profile:
+        description: BPF-profile the server at each ramp step
+        type: boolean
+        default: false
       start:
         description: ramp first step (players)
         default: "1000"
@@ -21,6 +34,12 @@ on:
       max:
         description: ramp stops after this many players
         default: "10000"
+
+concurrency:
+  # One run per pull request: a new push cancels that PR's older run. Pushes
+  # to main and manual (ramp) runs are never cancelled.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -39,13 +58,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p tide-bot
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: tide-bot
           path: target/release/tide-bot
 
   gate:
     needs: tide-bot
+    # a manual run is a probe or a ramp; the gates run on pull requests and main
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -55,7 +76,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           path: entry
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: tide-bot
           path: bot
@@ -64,7 +85,7 @@ jobs:
       - name: run.sh and the conformance check (200 players, 120 s)
         run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" "${{ matrix.seed }}" check
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: gate-seed-${{ matrix.seed }}
           path: out/
@@ -78,7 +99,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           path: entry
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: tide-bot
           path: bot
@@ -87,24 +108,82 @@ jobs:
       - name: run.sh and the ramp
         env:
           RAMP_ARGS: --start ${{ inputs.start }} --step ${{ inputs.step }} --max ${{ inputs.max }}
+          PROFILE: ${{ inputs.profile }}
         run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" 42 ramp
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ramp
+          path: out/
+
+  # The training signal: the server's CPU at a fixed load, on 8 seeds. The ramp
+  # is the validation set and runs sparingly.
+  probe:
+    needs: tide-bot
+    if: github.event_name == 'workflow_dispatch' && inputs.probe != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(inputs.seeds) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.base }}
+          path: entry/.base
+      - name: build.sh for the base, in the same box
+        run: docker exec -u entrant -e HOME=/home/entrant -w /entry/.base box timeout 600 bash ./build.sh
+      - name: run.sh and the probe, base and candidate on this runner
+        env:
+          PROBE_N: ${{ inputs.probe }}
+          PROFILE: ${{ inputs.profile }}
+          SEED: ${{ matrix.seed }}
+        # one run each, on the same runner; odd seeds run the base first
+        run: |
+          order="base cand"; [ $((SEED % 2)) = 0 ] && order="cand base"
+          for side in $order; do
+            dir=/entry; [ "$side" = base ] && dir=/entry/.base
+            WORKDIR=$dir bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" "$SEED" probe || true
+            docker exec -u 0 box pkill -u entrant || true
+            for _ in $(seq 1 30); do docker exec box pgrep -u entrant >/dev/null || break; sleep 1; done
+            mv out "out-$side"
+          done
+          b=$(grep -oE "[0-9.]+ per 1,000" out-base/probe.txt | cut -d' ' -f1)
+          c=$(grep -oE "[0-9.]+ per 1,000" out-cand/probe.txt | cut -d' ' -f1)
+          line="paired, seed $SEED, order $order: base $b, candidate $c cores per 1,000 players: change $(python3 -c "print(f'{($c - $b) / $b * 100:+.1f}%')")"
+          echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p out && mv out-base out-cand out/ && echo "$line" >out/paired.txt
+          # the exact binaries, so BPF offsets map to source lines (addr2line)
+          cp entry/build/garrison-server out/garrison-server-cand
+          cp entry/.base/build/garrison-server out/garrison-server-base
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: probe-${{ matrix.seed }}
           path: out/
 
   # The fault lanes (tools/lanes): control and gold are gates; planted and
   # release are planted defects the audit must catch; fuzz explores.
   lanes:
     needs: tide-bot
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           path: entry
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: tide-bot
           path: bot
@@ -113,7 +192,7 @@ jobs:
       - name: The fault lanes
         run: chmod +x bot/tide-bot && bash entry/tools/lanes/lanes.sh entry bot/tide-bot
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: lanes
           path: out/lanes/

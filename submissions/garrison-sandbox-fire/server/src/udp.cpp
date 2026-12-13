@@ -53,13 +53,32 @@ static uint64_t mix(uint64_t z) {
 	return z ^ (z >> 31);
 }
 
-static uint64_t addr_key(int si, const sockaddr_in &a) {
-	return ((uint64_t)si << 48) | ((uint64_t)ntohl(a.sin_addr.s_addr) << 16) | ntohs(a.sin_port);
+// The sockets are dual-stack (AF_INET6, IPV6_V6ONLY off): an IPv4 client's
+// address arrives v4-mapped (::ffff:a.b.c.d) and keys exactly as before.
+static bool v4_mapped(const sockaddr_in6 &a) { return IN6_IS_ADDR_V4MAPPED(&a.sin6_addr); }
+static uint32_t v4_of(const sockaddr_in6 &a) { // network byte order
+	uint32_t x;
+	std::memcpy(&x, a.sin6_addr.s6_addr + 12, 4);
+	return x;
 }
 
-uint64_t Udp::cookie(const sockaddr_in &a, uint64_t nonce, uint64_t ep) const {
+// IPv4: socket, address and port, exact. IPv6: bit 63 set and a 63-bit hash
+// of socket, address and port (a collision would only reconnect a client).
+static uint64_t addr_key(int si, const sockaddr_in6 &a) {
+	if (v4_mapped(a)) return ((uint64_t)si << 48) | ((uint64_t)ntohl(v4_of(a)) << 16) | ntohs(a.sin6_port);
+	uint64_t w[2];
+	std::memcpy(w, a.sin6_addr.s6_addr, 16);
+	return (1ull << 63) | (mix(w[0] ^ mix(w[1] ^ ((uint64_t)a.sin6_port << 8) ^ (uint64_t)si)) >> 1);
+}
+
+uint64_t Udp::cookie(const sockaddr_in6 &a, uint64_t nonce, uint64_t ep) const {
 	uint64_t h = secret_[0];
-	h = mix(h ^ ((uint64_t)a.sin_addr.s_addr << 16 | a.sin_port));
+	if (v4_mapped(a)) h = mix(h ^ ((uint64_t)v4_of(a) << 16 | a.sin6_port));
+	else {
+		uint64_t w[2];
+		std::memcpy(w, a.sin6_addr.s6_addr, 16);
+		h = mix(mix(h ^ w[0]) ^ w[1] ^ a.sin6_port);
+	}
 	h = mix(h ^ nonce ^ secret_[1]);
 	return mix(h ^ ep);
 }
@@ -71,20 +90,33 @@ bool Udp::start(const char *bind, uint16_t port, int nports) {
 	t0_ = now_ns();
 	ep_ = epoll_create1(0);
 	for (int i = 0; i < nports; i++) {
-		int s = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+		int s = socket(AF_INET6, SOCK_DGRAM | SOCK_NONBLOCK, 0);
 		if (s < 0) return false;
-		sockaddr_in a{};
-		a.sin_family = AF_INET;
-		a.sin_port = htons((uint16_t)(port + i));
-		inet_pton(AF_INET, bind, &a.sin_addr);
+		int v6only = 0; // IPv4 and IPv6 on one socket
+		setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof v6only);
+		sockaddr_in6 a{};
+		a.sin6_family = AF_INET6;
+		a.sin6_port = htons((uint16_t)(port + i));
+		in_addr v4{};
+		if (inet_pton(AF_INET, bind, &v4) == 1) {
+			if (v4.s_addr == htonl(INADDR_ANY)) a.sin6_addr = in6addr_any;
+			else { // v4-mapped
+				a.sin6_addr.s6_addr[10] = a.sin6_addr.s6_addr[11] = 0xff;
+				std::memcpy(a.sin6_addr.s6_addr + 12, &v4, 4);
+			}
+		} else if (inet_pton(AF_INET6, bind, &a.sin6_addr) != 1) {
+			fprintf(stderr, "bind: bad address %s\n", bind);
+			return false;
+		}
 		if (::bind(s, (sockaddr *)&a, sizeof a) < 0) {
 			perror("bind");
 			return false;
 		}
 		setsockopt(s, SOL_SOCKET, SO_SNDBUF, &SOCK_BUF, sizeof SOCK_BUF);
 		setsockopt(s, SOL_SOCKET, SO_RCVBUF, &SOCK_BUF, sizeof SOCK_BUF);
-		int df = IP_PMTUDISC_DO;
+		int df = IP_PMTUDISC_DO, df6 = IPV6_PMTUDISC_DO; // never fragment, on either family
 		setsockopt(s, IPPROTO_IP, IP_MTU_DISCOVER, &df, sizeof df);
+		setsockopt(s, IPPROTO_IPV6, IPV6_MTU_DISCOVER, &df6, sizeof df6);
 		epoll_event ev{};
 		ev.events = EPOLLIN;
 		ev.data.u32 = (uint32_t)i;
@@ -94,7 +126,7 @@ bool Udp::start(const char *bind, uint16_t port, int nports) {
 	return true;
 }
 
-void Udp::reply(int si, const sockaddr_in &to, const uint8_t *d, size_t n) {
+void Udp::reply(int si, const sockaddr_in6 &to, const uint8_t *d, size_t n) {
 	sendto(socks_[si], d, n, 0, (const sockaddr *)&to, sizeof to);
 }
 
@@ -102,7 +134,7 @@ void Udp::poll_until(int64_t deadline_ns, NetHandler &h) {
 	static uint8_t bufs[64][2048];
 	static mmsghdr msgs[64];
 	static iovec iov[64];
-	static sockaddr_in from[64];
+	static sockaddr_in6 from[64];
 	epoll_event evs[32];
 	for (;;) {
 		int64_t now = now_ns();
@@ -195,7 +227,7 @@ bool Udp::deliver(Session *s, const uint8_t *body, size_t n, NetHandler &h) {
 	return p == n;
 }
 
-void Udp::on_datagram(int si, const uint8_t *d, size_t n, const sockaddr_in &from, NetHandler &h) {
+void Udp::on_datagram(int si, const uint8_t *d, size_t n, const sockaddr_in6 &from, NetHandler &h) {
 	if (n == 0) return;
 	uint64_t key = addr_key(si, from);
 	switch (d[0]) {

@@ -1,0 +1,14 @@
+// The same with row-major cuts (the axes' bits one after another, the server today).
+run (q):
+  fresh (t, k, c, d, mc, md, tc, td):
+    tmpl(t)
+    sub(k)
+    point(t, c)
+    point(t, d)
+    near(c, d, [#'u])
+    concat(c, mc)
+    concat(d, md)
+    take(k, mc, tc)
+    take(k, md, td)
+    differ(tc, td)
+    q == [c, d]

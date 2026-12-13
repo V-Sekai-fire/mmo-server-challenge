@@ -5,7 +5,7 @@
 # Usage: build.sh <out-dir>   Needs git, curl, sha256sum and g++ (C++17).
 set -euo pipefail
 OUT=$(mkdir -p "$1" && cd "$1" && pwd)
-HLL_REF=1955ac4ecd9a094071f0212d6869ae47e4656a68
+HLL_REF=19fc7671af2e82eb3b94bbc180c9af42b4175bd8
 SLANG_URL=https://github.com/shader-slang/slang/releases/download/v2026.21/slang-2026.21-linux-x86_64.tar.gz
 SLANG_SHA256=691f9341e5bec099eec97ee30a83bcbef541cee7fe3b4de68a821d42f9506c2f
 cd "$OUT"

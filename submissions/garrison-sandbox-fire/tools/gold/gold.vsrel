@@ -1,0 +1,159 @@
+// The gold check (docs/CORE.md "What every player sees"): every player sees every
+// player the rules say they see, and nobody beyond 155.5 units, at the exact
+// position. gold_feed reads items.c's items as a balanced tree (the shape of
+// std/shrubbery.vsrel's lex_feed) and gives one event a violation, [] otherwise.
+// The verdicts are truth-table relations, so they run backwards too: given an
+// item's positions, gold_vis(item, [#'near_missed, ...]) finds the sent flags
+// that break the rule (the planted items come from the rule itself).
+// Distances are one-way arithmetic (math/sub, math/mul): positions are ground.
+// Numbers are floats: vsrel's arithmetic does not mix ints and floats.
+
+relation not1(x, r):
+  conde
+  | x == true
+    r == false
+  | x == false
+    r == true
+
+relation and2(x, y, r):
+  conde
+  | x == true
+    y == true
+    r == true
+  | x == true
+    y == false
+    r == false
+  | x == false
+    r == false
+    conde
+    | y == true
+    | y == false
+
+relation or2(x, y, r):
+  conde
+  | x == false
+    y == false
+    r == false
+  | x == false
+    y == true
+    r == true
+  | x == true
+    r == true
+    conde
+    | y == true
+    | y == false
+
+// b: whether (ax, ay) and (bx, by) are at most sqrt(lim) apart.
+relation within(ax, ay, bx, by, lim, b):
+  fresh (dx, dy, s):
+    dx == math/sub(ax, bx)
+    dy == math/sub(ay, by)
+    s == math/add(math/mul(dx, dx), math/mul(dy, dy))
+    b == math/le(s, lim)
+
+// The visibility verdict of a pair: c_k whether the two stayed within 148 at
+// tick e-k, near whether within 49 at e, s_k whether a was sent b at e-k.
+relation vis_verdict(c0, c1, c2, c3, c4, near, s0, s1, s2, s3, why):
+  fresh (k1, k2, k3, close, far, n0, any1, any2, any, none, nm, fm, a1):
+    and2(c0, c1, k1)
+    and2(k1, c2, k2)
+    and2(k2, c3, k3)
+    and2(k3, c4, close)
+    not1(near, far)
+    not1(s0, n0)
+    or2(s0, s1, any1)
+    or2(s2, s3, any2)
+    or2(any1, any2, any)
+    not1(any, none)
+    and2(close, near, a1)
+    and2(a1, n0, nm)
+    fresh (a2):
+      and2(close, far, a2)
+      and2(a2, none, fm)
+    conde
+    | nm == false
+      fm == false
+      why == #'ok
+    | nm == true
+      why == #'near_missed
+    | fm == true
+      why == #'far_missed
+
+relation gold_vis(item, ev):
+  fresh (e, a, b, ax0, ay0, bx0, by0, ax1, ay1, bx1, by1, ax2, ay2, bx2, by2, ax3, ay3, bx3, by3, ax4, ay4, bx4, by4):
+    fresh (s0, s1, s2, s3, c0, c1, c2, c3, c4, near, why):
+      [e, a, b, ax0, ay0, bx0, by0, ax1, ay1, bx1, by1, ax2, ay2, bx2, by2, ax3, ay3, bx3, by3, ax4, ay4, bx4, by4, s0, s1, s2, s3] == item
+      within(ax0, ay0, bx0, by0, 21904.0, c0)
+      within(ax1, ay1, bx1, by1, 21904.0, c1)
+      within(ax2, ay2, bx2, by2, 21904.0, c2)
+      within(ax3, ay3, bx3, by3, 21904.0, c3)
+      within(ax4, ay4, bx4, by4, 21904.0, c4)
+      within(ax0, ay0, bx0, by0, 2401.0, near)
+      vis_verdict(c0, c1, c2, c3, c4, near, s0, s1, s2, s3, why)
+      conde
+      | why == #'ok
+        ev == []
+      | why == #'near_missed
+        ev == [why, e, a, b]
+      | why == #'far_missed
+        ev == [why, e, a, b]
+
+// A STATE record: o was sent b at (sx, sy) at tick t; o was at (ox, oy), b at (bx, by).
+relation gold_rec(item, ev):
+  fresh (t, o, b, sx, sy, ox, oy, bx, by, inside, ex, ey, exact):
+    [t, o, b, sx, sy, ox, oy, bx, by] == item
+    within(ox, oy, bx, by, 24180.25, inside)
+    ex == math/eq(sx, bx)
+    ey == math/eq(sy, by)
+    and2(ex, ey, exact)
+    conde
+    | inside == true
+      exact == true
+      ev == []
+    | inside == false
+      ev == [#'beyond, t, o, b]
+    | inside == true
+      exact == false
+      ev == [#'inexact, t, o, b]
+
+// A STATE record whose observer's or target's own position at t is missing: the
+// nearest known ones, go and gb ticks away. A player moves at most 5 units a
+// tick (exactly 5 when moving straight, so 0.01 of float rounding is allowed),
+// so beyond 155.5 is certain only past 155.5 + 5 (go + gb), and the sent
+// position must lie within 5 gb of the target's known one.
+relation gold_recn(item, ev):
+  fresh (t, o, b, sx, sy, ox, oy, go, bx, by, gb, slack, far, lim, out, rb, near, lim2):
+    [t, o, b, sx, sy, ox, oy, go, bx, by, gb] == item
+    slack == math/add(math/mul(5.0, math/add(go, gb)), 0.01)
+    far == math/add(155.5, slack)
+    lim == math/mul(far, far)
+    within(ox, oy, bx, by, lim, out)
+    rb == math/add(math/mul(5.0, gb), 0.01)
+    lim2 == math/mul(rb, rb)
+    within(sx, sy, bx, by, lim2, near)
+    conde
+    | out == true
+      near == true
+      ev == []
+    | out == false
+      ev == [#'beyond, t, o, b]
+    | out == true
+      near == false
+      ev == [#'inexact, t, o, b]
+
+relation gold_feed(tree, evs):
+  fresh (k, rest):
+    [k, & rest] == tree
+    conde
+    | k == #'pair
+      fresh (l, r, el, er):
+        [l, r] == rest
+        gold_feed(l, el)
+        gold_feed(r, er)
+        evs == [el, er]
+    | k == #'vis
+      gold_vis(rest, evs)
+    | k == #'rec
+      gold_rec(rest, evs)
+    | k == #'recn
+      gold_recn(rest, evs)

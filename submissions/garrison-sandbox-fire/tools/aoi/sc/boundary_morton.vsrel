@@ -1,0 +1,14 @@
+// Neighbouring pairs straddling two sub-sims cut by the top Morton bits (sub(k): k bits).
+run (q):
+  fresh (t, k, c, d, mc, md, tc, td):
+    tmpl(t)
+    sub(k)
+    point(t, c)
+    point(t, d)
+    near(c, d, [#'u])
+    interleave(c, mc)
+    interleave(d, md)
+    take(k, mc, tc)
+    take(k, md, td)
+    differ(tc, td)
+    q == [c, d]

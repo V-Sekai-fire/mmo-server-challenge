@@ -819,6 +819,11 @@ void World::run_block(size_t b) {
 		std::memcpy(&out[4], &tick, 4);
 		std::memcpy(&out[8], &r, 32);
 		packed.append((const char *)out.data(), 40);
+		if (plant_dup_ && j == block_start_[b]) { // planted split brain: the block's first player twice at this tick, one byte apart
+			std::array<uint8_t, 40> twin = out;
+			twin[8] ^= 1;
+			packed.append((const char *)twin.data(), 40);
+		}
 		if (row_new_[i]) {
 			t.set_name(ids_[i], names_[i]);
 			row_new_[i] = false;
@@ -855,6 +860,7 @@ void World::run_block(size_t b) {
 // so the commit latency is hidden behind work; frames still go out only after
 // the last commit.
 void World::commit_start() {
+	fdb_.wait_left_ns = fdb_budget_ms_ > 0 ? (int64_t)fdb_budget_ms_ * 1000000 : -1; // RFD66606-6009 gate
 	colour_blocks();
 	BlockTxn &w = txns_[(size_t)blocks_total_];
 	for (uint32_t id : gone_) w.clear_name(id);
@@ -905,6 +911,7 @@ bool World::commit_finish() {
 	BlockTxn &w = txns_[(size_t)blocks_total_];
 	if (!w.empty()) ok &= fdb_.finish(w);
 	commit_ok_ = true;
+	fdb_.wait_left_ns = -1;
 	return ok;
 }
 
@@ -968,6 +975,7 @@ void World::build_view(size_t v, Scratch &sc) {
 			uint32_t q = items_[k];
 			if (q == v) continue;
 			uint32_t id = gid_[k];
+			if (plant_split_ && split_pair(ids_[v], id)) continue; // planted split brain: this pair never sees each other
 			bool seen = stamp_[q] == (was | id);
 			if (!seen && d2 > AOI * AOI) continue;
 			stamp_[q] = kept | id;
@@ -1028,6 +1036,12 @@ void World::build_view(size_t v, Scratch &sc) {
 }
 
 void World::step() {
+	if (plant_slow_) { // planted lane (CHANGELOG round 2): a per-player cost the probe must see
+		uint64_t h = tick;
+		for (size_t v : live_)
+			for (uint32_t k = 0; k < plant_slow_; k++) h = (h ^ (v + k)) * 0x9E3779B97F4A7C15ull;
+		plant_sink_ ^= h;
+	}
 	auto t0 = std::chrono::steady_clock::now();
 	sweep_pending();
 	commit_start(); // the blocks: move, encode, start their commits
@@ -1042,7 +1056,11 @@ void World::step() {
 	// did not happen as far as players know: its frames are not sent, every
 	// view goes back to the last tick that was shown, and its reliable events,
 	// broadcasts and chat wait for the next tick, whose absolute rows supersede it.
-	bool shown = commit_finish() || send_on_failure_;
+	// RFD66606-6009 (--frames-wait 0): frames go out whatever the commit did,
+	// and they no longer claim it landed; a block that missed its gate is
+	// written whole by the next tick's commit, the next viable entry.
+	bool shown = commit_finish() || send_on_failure_ || !frames_wait_;
+	bool claims = shown && (frames_wait_ || send_on_failure_); // frames say every block committed
 	fdb_ms += ms_since(tf);
 	if (audit_ && tick % (uint32_t)audit_ == 0) {
 		// The audit, on shown and held-back ticks alike: what FDB holds for each
@@ -1059,13 +1077,15 @@ void World::step() {
 				continue;
 			}
 			audited++;
-			if ((shown || block_ok_[(size_t)b]) && got != last_packed_[(size_t)b]) audit_mismatch++; // frames sent claim every block
+			if ((claims || block_ok_[(size_t)b]) && got != last_packed_[(size_t)b]) audit_mismatch++; // what frames or a commit claim must be in FDB
 			for (size_t o = 0; o + 40 <= got.size(); o += 40) {
 				uint32_t id, st, have;
 				std::memcpy(&id, &got[o], 4), std::memcpy(&st, &got[o + 4], 4);
 				auto it = newest.find(id);
 				if (it != newest.end()) {
 					std::memcpy(&have, &it->second[4], 4);
+					// split brain: the same player at the same version, different in two blocks
+					if (have == st && std::memcmp(it->second.data(), &got[o], 40) != 0) audit_split++;
 					if (have >= st) continue;
 				}
 				std::memcpy(newest[id].data(), &got[o], 40);

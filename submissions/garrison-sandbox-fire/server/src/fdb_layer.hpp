@@ -76,11 +76,20 @@ class FdbLayer {
 	bool finish(BlockTxn &b); // false: given up after retries
 	std::atomic<uint64_t> commits{0}, failures{0}, rows{0}, colour_conflicts{0};
 	// Fault lanes. retries: errors FDB returned that were retried; gave_up:
-	// commits abandoned after their retries (their rows are lost).
-	std::atomic<uint64_t> retries{0}, gave_up{0}, injected{0};
+	// commits abandoned after their retries (their rows are lost); timeouts:
+	// commits that missed commit_timeout_ms (also counted in gave_up, never
+	// in retries). A timed-out commit can still land, so the block's next
+	// commit may conflict once (1020) per timeout.
+	std::atomic<uint64_t> retries{0}, gave_up{0}, injected{0}, timeouts{0};
 	int inject_every = 0; // gold lane: fail every Nth commit attempt ourselves (1020)
 	bool no_retry = false; // never retry a failed commit
 	int64_t commit_timeout_ms = 40; // a tick's transaction (retries included) must land inside this
+	// RFD66606-6009 latency gate: how long the tick may still block on FDB
+	// (ns). Only blocking counts, not the tick's CPU work. A wait that would
+	// pass it cancels its transaction (counted in timeouts and gave_up); the
+	// block's next commit is the next viable entry. Negative: no gate.
+	int64_t wait_left_ns = -1;
+	bool timed_wait(struct FDB_future *f); // false: the gate is spent and f is not ready
 	// Read a block's rows back (all its chunks, in order) at a fresh read
 	// version. false: FDB would not answer, even after retries.
 	bool read_block(uint32_t b, std::string &out);

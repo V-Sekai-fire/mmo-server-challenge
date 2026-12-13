@@ -30,7 +30,7 @@ struct RelOut {
 
 struct Session {
 	uint32_t id, conn;
-	sockaddr_in addr;
+	sockaddr_in6 addr; // dual-stack: IPv4 clients arrive v4-mapped
 	int sock;
 	uint64_t nonce, key;
 	int64_t last_rx;
@@ -57,7 +57,7 @@ struct NetStats {
 // One fan-out thread's send queues (sendmmsg batches per socket) and buffers.
 struct Out {
 	int sock;
-	sockaddr_in addr;
+	sockaddr_in6 addr; // dual-stack: IPv4 clients arrive v4-mapped
 	Buf buf;
 	size_t segs;
 };
@@ -93,11 +93,11 @@ class Udp {
 	std::atomic<bool> gso_{true};
 	int64_t last_sweep_ = 0;
 
-	uint64_t cookie(const sockaddr_in &a, uint64_t nonce, uint64_t epoch) const;
+	uint64_t cookie(const sockaddr_in6 &a, uint64_t nonce, uint64_t epoch) const;
 	uint64_t epoch() const { return (uint64_t)((now_ns() - t0_) / 1000000000LL / 10); }
-	void on_datagram(int si, const uint8_t *d, size_t n, const sockaddr_in &from, NetHandler &h);
+	void on_datagram(int si, const uint8_t *d, size_t n, const sockaddr_in6 &from, NetHandler &h);
 	void close(uint64_t key, bool bye, NetHandler &h);
-	void reply(int si, const sockaddr_in &to, const uint8_t *d, size_t n);
+	void reply(int si, const sockaddr_in6 &to, const uint8_t *d, size_t n);
 	bool deliver(Session *s, const uint8_t *body, size_t n, NetHandler &h);
 	void push(Tx &tx, Out &&o);
 	void flush_one(Tx &tx, size_t si);

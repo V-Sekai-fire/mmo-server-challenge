@@ -1,0 +1,9 @@
+// (box, cell) pairs covered by the box's Morton intervals (expect the areas).
+run (q):
+  fresh (t, bx, p):
+    tmpl(t)
+    pick(bx)
+    box(t, bx)
+    covered(t, p, bx)
+    point(t, p)
+    q == [bx, p]

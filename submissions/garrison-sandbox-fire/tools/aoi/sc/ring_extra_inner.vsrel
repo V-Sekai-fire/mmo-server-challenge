@@ -1,0 +1,11 @@
+// Ring intervals holding a cell of the inner box (expect none; planted: some).
+run (q):
+  fresh (t, region, bx, ob, ib, p):
+    tmpl(t)
+    regions(t, region, bx)
+    grow(bx, [#'u, #'u], ob)
+    grow(bx, [#'u], ib)
+    in_ring(t, p, ob, ib)
+    point(t, p)
+    in_box(p, ib)
+    q == [region, p]
