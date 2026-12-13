@@ -1,0 +1,26 @@
+terrain: /entry/terrain.txt (4 layers, free layers 3, hotspot layers 2, 0.0% blocked, connected)
+tide-bot: 8 shards -> [::1]:7000..7015 | mode hold | seed 42
+  warmup: 1000 players
+  warmup: 2000 players
+  warmup: 3000 players
+  warmup: 4000 players
+  warmup: 5000 players
+  warmup: 6000 players
+  .. PASS so far: 
+  hotspot period: 1285 of 2389 chasers inside the radius (54%), 2385 within 1.5 radii where they aim (100%)
+  .. PASS so far: 
+  .. FAIL so far: USE answered late 486/77442
+  hotspot period: 1230 of 2395 chasers inside the radius (51%), 2383 within 1.5 radii where they aim (99%)
+  .. FAIL so far: USE answered late 486/103179
+  .. FAIL so far: USE answered late 521/128960
+  hotspot period: 891 of 2396 chasers inside the radius (37%), 2390 within 1.5 radii where they aim (100%)
+  .. FAIL so far: input latency p99 222ms; USE answered late 2020/154433
+  .. FAIL so far: tick p99 236ms; input latency p95 108ms; input latency p99 327ms; missed ticks 0.00% + dropped connections 136.13%; only 4228 of 6000 players connected; USE answered late 3835/162236; USE unanswered 2244/162236; illegal LAYER accepted 56/14856; locked LAYER accepted 32/4812
+  hotspot period: 611 of 2352 chasers inside the radius (26%), 1047 within 1.5 radii where they aim (45%)
+  .. FAIL so far: tick p99 130ms; input latency p99 313ms; missed ticks 0.00% + dropped connections 96.80%; USE answered late 3835/186490; USE unanswered 2244/186490; illegal LAYER accepted 56/16878; locked LAYER accepted 32/5757
+  .. FAIL so far: input latency p99 302ms; missed ticks 0.00% + dropped connections 96.21%; USE answered late 3835/213034; USE unanswered 2244/213034; illegal LAYER accepted 56/20212; locked LAYER accepted 32/7060
+  hotspot period: 1170 of 2342 chasers inside the radius (50%), 2330 within 1.5 radii where they aim (99%)
+  .. FAIL so far: input latency p99 289ms; missed ticks 0.00% + dropped connections 95.69%; USE answered late 3835/239489; USE unanswered 2244/239489; illegal LAYER accepted 56/21839; locked LAYER accepted 32/7501
+   6000 players | FAIL | tick jitter p50 9 p95 22 p99 62 ms | input p95 80 ms | vis 100.000% (38497476 checks) | moves 34060011 uses 239489 | chasers at the hotspot 44% | input latency p99 289ms; missed ticks 0.00% + dropped connections 95.69%; USE answered late 3835/239489; USE unanswered 2244/239489; illegal LAYER accepted 56/21839; locked LAYER accepted 32/7501
+odds over the whole run: PASS 
+SCORE (highest passing step): 0 players | tie-break: 29440 bytes/player/s

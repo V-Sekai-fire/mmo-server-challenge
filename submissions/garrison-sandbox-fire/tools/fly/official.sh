@@ -60,9 +60,12 @@ step() { # label ramp|hold [count] -> sets RC; reruns a void step once
 		say "step $1 void (load generator stalled): rerun"
 	done
 }
+[ -n "${FLAGS:-}" ] && { x "$S" "echo $FLAGS >/tmp/garrison-flags"; say "server flags: $FLAGS"; }
 step ramp ramp
+x "$S" "cat /tmp/server-*.log" | grep -E "^tick [0-9]+ \|" >"$OUT/server-ticks.log" # the server's own phase times, by tick
 BEST=$(grep -oE "SCORE \(highest passing step\): [0-9]+" "$OUT/bot-ramp-"*.log | tail -1 | grep -oE "[0-9]+$")
 say "ramp best: ${BEST:-0}"
+[ "${RAMP_ONLY:-0}" = 1 ] && exit 0 # a spike's comparison needs the ramp only
 N=${BEST:-0}
 while [ "$N" -gt 0 ]; do
 	step "hold$N" hold "$N"

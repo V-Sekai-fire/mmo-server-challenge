@@ -1,0 +1,115 @@
+terrain: /mnt/fire/5-repository/garrison-sandbox-fire/terrain.txt (4 layers, free layers 3, hotspot layers 2, 0.0% blocked, connected)
+tide-bot: 8 shards -> 127.0.0.1:7000..7015 | mode hold | seed 42
+protocol violation (bot shard 2): WELCOME tick 67 is more than 40 ticks from the newest tick other players see (109); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 111 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 111 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 111 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 111 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 111 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 111 is more than 40 ticks from the newest tick other players see (152); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (154); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (155); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (155); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (155); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (155); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (155); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 113 is more than 40 ticks from the newest tick other players see (155); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 151 is more than 40 ticks from the newest tick other players see (192); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 151 is more than 40 ticks from the newest tick other players see (192); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 151 is more than 40 ticks from the newest tick other players see (192); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 151 is more than 40 ticks from the newest tick other players see (192); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 154 is more than 40 ticks from the newest tick other players see (196); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 155 is more than 40 ticks from the newest tick other players see (197); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+protocol violation (bot shard 1): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (198); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (198); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (198); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (198); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (198); every port must share one tick counter
+protocol violation (bot shard 1): WELCOME tick 156 is more than 40 ticks from the newest tick other players see (198); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+  waiting for players: 275 of 2000 welcomed after 10s (25 protocol violations so far)
+protocol violation (bot shard 3): WELCOME tick 197 is more than 40 ticks from the newest tick other players see (239); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 197 is more than 40 ticks from the newest tick other players see (239); every port must share one tick counter
+protocol violation (bot shard 3): WELCOME tick 197 is more than 40 ticks from the newest tick other players see (239); every port must share one tick counter
+(more protocol violations in this shard; only the first 10 are printed)
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+protocol violation (bot shard 7): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 7): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+(more protocol violations in this shard; only the first 10 are printed)
+protocol violation (bot shard 6): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 198 is more than 40 ticks from the newest tick other players see (241); every port must share one tick counter
+note: a RESULT arrived more than 2 s after its USE (counted as unanswered; the server is falling behind)
+protocol violation (bot shard 2): WELCOME tick 241 is more than 40 ticks from the newest tick other players see (284); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 241 is more than 40 ticks from the newest tick other players see (284); every port must share one tick counter
+protocol violation (bot shard 2): WELCOME tick 241 is more than 40 ticks from the newest tick other players see (284); every port must share one tick counter
+(more protocol violations in this shard; only the first 10 are printed)
+(more protocol violations in this shard; only the first 10 are printed)
+protocol violation (bot shard 4): WELCOME tick 243 is more than 40 ticks from the newest tick other players see (286); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 243 is more than 40 ticks from the newest tick other players see (286); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 243 is more than 40 ticks from the newest tick other players see (286); every port must share one tick counter
+protocol violation (bot shard 4): WELCOME tick 243 is more than 40 ticks from the newest tick other players see (286); every port must share one tick counter
+(more protocol violations in this shard; only the first 10 are printed)
+protocol violation (bot shard 5): WELCOME tick 243 is more than 40 ticks from the newest tick other players see (286); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 243 is more than 40 ticks from the newest tick other players see (287); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 282 is more than 40 ticks from the newest tick other players see (326); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 282 is more than 40 ticks from the newest tick other players see (326); every port must share one tick counter
+protocol violation (bot shard 6): WELCOME tick 286 is more than 40 ticks from the newest tick other players see (330); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 288 is more than 40 ticks from the newest tick other players see (331); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 288 is more than 40 ticks from the newest tick other players see (331); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 288 is more than 40 ticks from the newest tick other players see (331); every port must share one tick counter
+protocol violation (bot shard 5): WELCOME tick 288 is more than 40 ticks from the newest tick other players see (331); every port must share one tick counter
+(more protocol violations in this shard; only the first 10 are printed)
+protocol violation (bot shard 0): WELCOME tick 327 is more than 40 ticks from the newest tick other players see (371); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 327 is more than 40 ticks from the newest tick other players see (371); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 327 is more than 40 ticks from the newest tick other players see (371); every port must share one tick counter
+protocol violation (bot shard 0): WELCOME tick 327 is more than 40 ticks from the newest tick other players see (371); every port must share one tick counter
+(more protocol violations in this shard; only the first 10 are printed)
+  waiting for players: 404 of 2000 welcomed after 20s (116 protocol violations so far)
+protocol violation (bot shard 6): WELCOME tick 376 is more than 40 ticks from the newest tick other players see (419); every port must share one tick counter
+(more protocol violations in this shard; only the first 10 are printed)
+  waiting for players: 419 of 2000 welcomed after 30s (435 protocol violations so far)
+  waiting for players: 430 of 2000 welcomed after 40s (718 protocol violations so far)
+  waiting for players: 443 of 2000 welcomed after 50s (1052 protocol violations so far)
+  waiting for players: 461 of 2000 welcomed after 60s (1280 protocol violations so far)
+  waiting for players: 475 of 2000 welcomed after 70s (1610 protocol violations so far)
+  waiting for players: 488 of 2000 welcomed after 80s (1911 protocol violations so far)
+  waiting for players: 507 of 2000 welcomed after 90s (2338 protocol violations so far)
+  waiting for players: 523 of 2000 welcomed after 100s (2654 protocol violations so far)
+  waiting for players: 546 of 2000 welcomed after 110s (3087 protocol violations so far)
+  waiting for players: 553 of 2000 welcomed after 120s (3360 protocol violations so far)
+  waiting for players: 574 of 2000 welcomed after 130s (3726 protocol violations so far)
+  waiting for players: 588 of 2000 welcomed after 140s (4049 protocol violations so far)
+  waiting for players: 603 of 2000 welcomed after 150s (4343 protocol violations so far)
+  waiting for players: 618 of 2000 welcomed after 160s (4680 protocol violations so far)
+  waiting for players: 640 of 2000 welcomed after 170s (5045 protocol violations so far)

@@ -1,0 +1,2 @@
+done. new shells get: ulimit -n = 1000000
+kernel: fs.nr_open=1048576 fs.file-max=4000000 somaxconn=65535

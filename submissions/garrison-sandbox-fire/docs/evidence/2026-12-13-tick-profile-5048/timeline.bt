@@ -1,0 +1,10 @@
+uprobe:/proc/491854/root/entry/build/garrison-server:_ZN5World4stepEv /pid == 491854 && tid == 491854/ { @t0 = nsecs; @ticks = count(); }
+profile:hz:999 /@t0/ {
+	$b = (nsecs - @t0) / 1000000;
+	if ($b < 50) {
+		@all[cpu, $b] = count();
+		if (pid == 491854) { @srv[cpu, $b] = count(); }
+		else if (pid != 0) { @oth[cpu, $b] = count(); }
+	}
+}
+interval:s:15 { exit(); }
