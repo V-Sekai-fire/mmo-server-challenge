@@ -1,0 +1,403 @@
+# Garrison's own runs of the challenge's checks (upstream's tide-bot, read-only), tide-bot built once a run. A pull
+# request runs the minimum that proves four things:
+#   GOLD       the run succeeded: every pair on every 4th tick of a captured run is right (gold, clean);
+#   control    every check can be falsified: gold finds a hidden split brain (gold, planted), and the audit catches
+#              each planted defect (lanes planted, release, split);
+#   fuzz       the audit stays clean under FDB's buggify (lane fuzz);
+#   invariant  a normal run is conformant and the audit's invariants hold: no lost, stale or split player (the lane
+#              tools/lanes names control).
+# A pull request that changes the server or how it is built and run also runs the official conformance check (200
+# players, 120 s) on round 2's 8 crowd classes (gate); the lanes check seed 1 for 65 s.
+# The Lean build and the braid run only when their files change. By hand: the probe and the ramp. The server and
+# the bots share one 4-vCPU runner, so the ramp is a regression number, not an official score.
+name: Conformance and ramp
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      gold:
+        description: run the gold check
+        type: boolean
+        default: false
+      ramp:
+        description: also run the ramp
+        type: boolean
+        default: true
+      probe:
+        description: training probe, players held at a fixed load on 8 seeds (0 = off)
+        default: "0"
+      base:
+        description: the probe's base ref, run on the same runner as this ref
+        default: main
+      cand_flags:
+        description: the probe's candidate-only server flags (GARRISON_FLAGS, e.g. --fdb-budget-ms 5); the base runs without
+        default: ""
+      seeds:
+        description: the probe's seeds, a JSON list (tools/frontier/seeds.cpp picks a level's 8)
+        default: "[1, 2, 3, 4, 5, 6, 7, 8]"
+      profile:
+        description: BPF-profile the server at each ramp step (a probe also gets flamegraphs, base, candidate and their difference)
+        type: boolean
+        default: false
+      start:
+        description: ramp first step (players)
+        default: "1000"
+      step:
+        description: ramp players added a step
+        default: "1000"
+      max:
+        description: ramp stops after this many players
+        default: "10000"
+
+concurrency:
+  # One run per pull request: a new push cancels that PR's older run. Pushes
+  # to main and manual runs (ramps, probes) get a group each, so they are never
+  # cancelled and a sweep's probes run side by side.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  HARNESS_REF: main # arjaythedev/mmo-server-challenge
+
+jobs:
+  tide-bot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: arjaythedev/mmo-server-challenge
+          ref: ${{ env.HARNESS_REF }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p tide-bot
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tide-bot
+          path: target/release/tide-bot
+
+  ramp:
+    needs: tide-bot
+    if: github.event_name == 'workflow_dispatch' && inputs.ramp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: run.sh and the ramp
+        env:
+          RAMP_ARGS: --start ${{ inputs.start }} --step ${{ inputs.step }} --max ${{ inputs.max }}
+          PROFILE: ${{ inputs.profile }}
+        run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" 42 ramp
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ramp
+          path: out/
+
+  # The training signal: the server's CPU at a fixed load, on 8 seeds. The ramp
+  # is the validation set and runs sparingly.
+  probe:
+    needs: tide-bot
+    if: github.event_name == 'workflow_dispatch' && inputs.probe != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25 # two sides, each a ramp to the load and 60 s held, profiled
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: ${{ fromJSON(inputs.seeds) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.base }}
+          path: entry/.base
+      - name: build.sh for the base, in the same box
+        run: docker exec -u entrant -e HOME=/home/entrant -w /entry/.base box timeout 600 bash ./build.sh
+      - name: run.sh and the probe, base and candidate on this runner
+        env:
+          PROBE_N: ${{ inputs.probe }}
+          PROFILE: ${{ inputs.profile }}
+          SEED: ${{ matrix.seed }}
+          CAND_FLAGS: ${{ inputs.cand_flags }}
+        # one run each, on the same runner; odd seeds run the base first
+        run: |
+          order="base cand"; [ $((SEED % 2)) = 0 ] && order="cand base"
+          for side in $order; do
+            dir=/entry flags=$CAND_FLAGS; [ "$side" = base ] && dir=/entry/.base flags=
+            GARRISON_FLAGS=$flags WORKDIR=$dir bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" "$SEED" probe || true
+            docker exec -u 0 box pkill -u entrant || true
+            for _ in $(seq 1 30); do docker exec box pgrep -u entrant >/dev/null || break; sleep 1; done
+            mv out "out-$side"
+          done
+          b=$(grep -oE "[0-9.]+ per 1,000" out-base/probe.txt | cut -d' ' -f1)
+          c=$(grep -oE "[0-9.]+ per 1,000" out-cand/probe.txt | cut -d' ' -f1)
+          # the bot's last summary line: tick jitter and the verdict, beside the CPU
+          p99() { grep -E "^ *[0-9]+ players \| " "$1/bot.log" | tail -1 | grep -oE "p99 [0-9]+" | head -1 | cut -d' ' -f2; }
+          verdict() { grep -E "^ *[0-9]+ players \| " "$1/bot.log" | tail -1 | cut -d'|' -f2 | tr -d ' '; }
+          # the signal is the tick's wall time (Amdahl: its serial part limits the players held),
+          # sim + fdb + fanout averaged over the held window, and its worst tick; CPU is a side number
+          wall() { awk -v n="$PROBE_N" '/^tick [0-9]+ \|/ { match($0, /online [0-9]+/); on = substr($0, RSTART + 7, RLENGTH - 7) + 0
+              if (on < 0.99 * n) next; match($0, /sim [0-9.]+ms fdb [0-9.]+ms fanout [0-9.]+ms/); split(substr($0, RSTART, RLENGTH), f, /[a-z ]+|ms/)
+              t = 0; for (i in f) t += f[i]; s += t; k++; match($0, /worst [0-9.]+ms/); w = substr($0, RSTART + 6, RLENGTH - 8) + 0; if (w > m) m = w }
+            END { if (k) printf "%.2f ms a tick (worst %.1f)", s / k, m; else printf "no held window" }' "$1/server.log"; }
+          line="paired, seed $SEED, order $order, candidate flags '${CAND_FLAGS}': tick wall base $(wall out-base), candidate $(wall out-cand) | tick p99 base $(p99 out-base) ms $(verdict out-base), candidate $(p99 out-cand) ms $(verdict out-cand) | cores per 1,000 players base $b, candidate $c ($(python3 -c "print(f'{($c - $b) / $b * 100:+.1f}%')"))"
+          echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p out && mv out-base out-cand out/ && echo "$line" >out/paired.txt
+          # the exact binaries, so BPF offsets map to source lines (addr2line)
+          cp entry/build/garrison-server out/garrison-server-cand
+          cp entry/.base/build/garrison-server out/garrison-server-base
+      - name: Flamegraphs, base, candidate and candidate against base
+        if: inputs.profile
+        env:
+          PROBE_N: ${{ inputs.probe }}
+          SEED: ${{ matrix.seed }}
+        # the windows at the held load only (all windows if none reached it); in
+        # the difference, red is where the candidate spends more than the base
+        run: |
+          git clone -q https://github.com/brendangregg/FlameGraph.git fg && git -C fg checkout -q 41fee1f99f9276008b7cd112fca19dc3ea84ac32
+          mkdir -p out/flame
+          for side in base cand; do
+            python3 entry/tools/ci/fold.py "out/out-$side/profile" $((PROBE_N * 99 / 100)) >"out/flame/$side.folded"
+            [ -s "out/flame/$side.folded" ] || python3 entry/tools/ci/fold.py "out/out-$side/profile" >"out/flame/$side.folded"
+            fg/flamegraph.pl --title "garrison-server $side, seed $SEED, $PROBE_N players" "out/flame/$side.folded" >"out/flame/$side.svg"
+          done
+          fg/difffolded.pl -n out/flame/base.folded out/flame/cand.folded |
+            fg/flamegraph.pl --title "candidate against base, seed $SEED (red: more in candidate)" >out/flame/diff.svg
+          echo "flamegraphs: $(wc -l <out/flame/base.folded) base and $(wc -l <out/flame/cand.folded) candidate stacks" >>"$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: probe-${{ matrix.seed }}
+          path: out/
+
+  # invariant, fuzz and control (tools/lanes): invariant (the lane named control) and fuzz must pass; control runs
+  # the planted defects, each of which the audit must catch.
+  lanes:
+    name: ${{ matrix.name }}
+    needs: tide-bot
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: invariant
+            lanes: control
+          - name: fuzz
+            lanes: fuzz
+          - name: control
+            lanes: planted release split
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: The fault lane
+        env:
+          LANES: ${{ matrix.lanes }}
+        run: chmod +x bot/tide-bot && bash entry/tools/lanes/lanes.sh entry bot/tide-bot
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lanes-${{ matrix.name }}
+          path: out/lanes/
+
+  # Gold, 1 of 2: the 200-player run in the clean box, recorded with tcpdump and cut into pieces of every
+  # 4th tick (tools/gold/ci.sh). planted hides 1 in 2,000 pairs.
+  gold-capture:
+    needs: tide-bot
+    if: github.event_name != 'workflow_dispatch' || inputs.gold
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, planted]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: The captured run, cut into pieces
+        run: bash entry/tools/gold/ci.sh capture "$GITHUB_WORKSPACE/entry" 1 ${{ matrix.mode }}
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gold-capture-${{ matrix.mode }}
+          path: out/gold/
+
+  # Gold, 2 of 2: every piece checked with vsrel (the flake's), and the verdict: clean must have no violation and
+  # no incomplete piece; planted must have violations.
+  gold-check:
+    needs: gold-capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, planted]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: cachix/cachix-action@v18
+        with:
+          name: v-sekai-fire
+      - name: vsrel (the flake's)
+        run: nix build --out-link "$RUNNER_TEMP/vsrel" "path:$PWD#vsrel"
+      - uses: actions/download-artifact@v7
+        with:
+          name: gold-capture-${{ matrix.mode }}
+          path: capture
+      - name: Every piece, then the verdict
+        run: |
+          bash tools/gold/ci.sh check "$RUNNER_TEMP/vsrel/bin" capture/pieces
+          cp capture/official-rc out/gold/
+          bash tools/gold/ci.sh verdict ${{ matrix.mode }} out/gold | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gold-verdict-${{ matrix.mode }}
+          path: out/gold/
+
+  # Which of the Lean build and the braid a pull request touches.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      lean: ${{ steps.f.outputs.lean }}
+      braid: ${{ steps.f.outputs.braid }}
+      server: ${{ steps.f.outputs.server }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: f
+        run: |
+          d=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          echo "lean=$(grep -qE '^(server/lean/|server/src/(morton2d|scan_run)_gen\.|tools/scan/|flake\.(nix|lock)$)' <<<"$d" && echo true || echo false)" >>"$GITHUB_OUTPUT"
+          echo "braid=$(grep -qE '^(tools/braid/|flake\.(nix|lock)$)' <<<"$d" && echo true || echo false)" >>"$GITHUB_OUTPUT"
+          echo "server=$(grep -qE '^(server/|run\.sh$|build\.sh$|install\.sh$|setup\.sh$|flake\.(nix|lock)$|\.github/workflows/conformance\.yml$|tools/ci/(box|check)\.sh$)' <<<"$d" && echo true || echo false)" >>"$GITHUB_OUTPUT"
+
+  # The official conformance check (200 players, 120 s) on round 2's 8 crowd classes, on pull requests that change
+  # the server or how it is built and run; the lanes above run seed 1 only, 65 s.
+  gate:
+    needs: [tide-bot, changes]
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [3, 6, 106, 44, 1, 28, 19, 2]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: entry
+      - uses: actions/download-artifact@v7
+        with:
+          name: tide-bot
+          path: bot
+      - name: Clean Ubuntu 24.04 box, install.sh, build.sh
+        run: bash entry/tools/ci/box.sh "$GITHUB_WORKSPACE/entry"
+      - name: run.sh and the conformance check (200 players, 120 s)
+        run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" "${{ matrix.seed }}" check
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gate-seed-${{ matrix.seed }}
+          path: out/
+
+  # The Morton kernels from Lean (server/lean): Trust-Lean and Mathlib's sources seeded from the flake (no clone),
+  # Mathlib's prebuilt files from its cache, every theorem checked, and the C regenerated through Trust-Lean's
+  # proved printer must equal server/src/morton2d_gen.{h,c} byte for byte.
+  lean:
+    needs: changes
+    if: needs.changes.outputs.lean == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: cachix/cachix-action@v18
+        with:
+          name: v-sekai-fire
+      - name: Build server/lean and compare the generated C
+        run: |
+          nix develop "path:$PWD#lean" -c bash -c '
+            set -e
+            cd server/lean
+            lean-seed-packages .
+            lake exe cache get
+            lake build
+            mkdir -p "$RUNNER_TEMP/gen"
+            lake env lean --run Export.lean "$RUNNER_TEMP/gen"
+            cmp "$RUNNER_TEMP/gen/morton2d_gen.h" ../src/morton2d_gen.h
+            cmp "$RUNNER_TEMP/gen/morton2d_gen.c" ../src/morton2d_gen.c
+            cmp "$RUNNER_TEMP/gen/scan_run_gen.h" ../src/scan_run_gen.h
+            cmp "$RUNNER_TEMP/gen/scan_run_gen.c" ../src/scan_run_gen.c
+            echo "generated C matches"
+            lake env lean --run ScanVectors.lean "$RUNNER_TEMP/scan_vectors.txt"
+            cd ../..
+            cc -std=c11 -O2 -Wall -Werror -fsanitize=address,undefined -I server/src tools/scan/scan_run_test.c server/src/scan_run_gen.c -o "$RUNNER_TEMP/scan_run_test"
+            "$RUNNER_TEMP/scan_run_test" "$RUNNER_TEMP/scan_vectors.txt"
+            "$RUNNER_TEMP/scan_run_test" "$RUNNER_TEMP/scan_vectors.txt" plant'
+
+  # The braid's commit order, searched with vsrel (tools/braid) in pieces on the
+  # runtime's fixed heap, natively and on FlowRV.
+  braid:
+    needs: changes
+    if: needs.changes.outputs.braid == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: cachix/cachix-action@v18
+        with:
+          name: v-sekai-fire
+      - name: The 2D Morton gates and the radix tree's AABB query (tools/morton), with their planted defects
+        run: |
+          cc -std=c11 -O2 -Wall -Werror -fsanitize=address,undefined -c server/src/morton2d_gen.c -o "$RUNNER_TEMP/morton2d_gen.o"
+          c++ -std=c++20 -O2 -Wall -fsanitize=address,undefined -I server/src tools/morton/morton2d_test.cpp "$RUNNER_TEMP/morton2d_gen.o" -o "$RUNNER_TEMP/morton2d_test"
+          "$RUNNER_TEMP/morton2d_test"
+      - name: The braid in pieces, natively and on FlowRV (the flake's vsrel, vkr_flowrv and guest)
+        run: |
+          nix build --out-link "$RUNNER_TEMP/vsrel" "path:$PWD#vsrel"
+          nix build --out-link "$RUNNER_TEMP/flowrv" "path:$PWD#flowrv"
+          nix build --out-link "$RUNNER_TEMP/guest" "path:$PWD#vsrel-guest"
+          PATH="$RUNNER_TEMP/flowrv/bin:$PATH" VSREL_GUEST="$RUNNER_TEMP/guest/lib/vkr_guest.elf" \
+            bash tools/braid/check.sh "$RUNNER_TEMP/vsrel/bin"

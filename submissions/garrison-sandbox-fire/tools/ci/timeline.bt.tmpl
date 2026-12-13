@@ -1,0 +1,10 @@
+uprobe:BIN:_ZN5World4stepEv /pid == PID && tid == PID/ { @t0 = nsecs; @ticks = count(); }
+profile:hz:999 /@t0/ {
+	$b = (nsecs - @t0) / 1000000;
+	if ($b < 50) {
+		@all[cpu, $b] = count();
+		if (pid == PID) { @srv[cpu, $b] = count(); }
+		else if (pid != 0) { @oth[cpu, $b] = count(); }
+	}
+}
+interval:s:15 { exit(); }

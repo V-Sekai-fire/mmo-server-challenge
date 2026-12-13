@@ -1,0 +1,68 @@
+// Planted: release without waiting for the destination (expect answers).
+relation selecto(x, l, rest):
+  conde
+  | [x, & rest] == l
+  | fresh (h, t, r):
+      [h, & t] == l
+      [h, & r] == rest
+      selecto(x, t, r)
+
+relation perm(l, p):
+  conde
+  | l == []
+    p == []
+  | fresh (x, rest, pr):
+      selecto(x, l, rest)
+      [x, & pr] == p
+      perm(rest, pr)
+
+relation member(x, l):
+  conde
+  | fresh (r):
+      [x, & r] == l
+  | fresh (h, r):
+      [h, & r] == l
+      member(x, r)
+
+relation before(x, y, l):
+  conde
+  | fresh (r):
+      [x, & r] == l
+      member(y, r)
+  | fresh (h, r):
+      [h, & r] == l
+      before(x, y, r)
+
+// Policy A: every crossing's destination block commits before its source block.
+relation dst_first(hs, order):
+  conde
+  | hs == []
+  | fresh (s, d, rest):
+      [[s, d], & rest] == hs
+      before(d, s, order)
+      dst_first(rest, order)
+
+// Policy B: a crossing's source keeps the player (an older-stamped copy) until
+// the destination's commit is confirmed; only then is it released. Events are
+// [#'c, block] (a block commits) and [#'r, src, dst] (src releases the player).
+relation released_after(hs, order):
+  conde
+  | hs == []
+  | fresh (s, d, rest):
+      [[s, d], & rest] == hs
+      before([#'c, d], [#'r, s, d], order)
+      released_after(rest, order)
+
+// A player is lost when its source releases it before its destination commits.
+relation lost(hs, order):
+  conde
+  | fresh (s, d, rest):
+      [[s, d], & rest] == hs
+      before([#'r, s, d], [#'c, d], order)
+  | fresh (h, rest):
+      [h, & rest] == hs
+      lost(rest, order)
+
+run (q):
+  perm([[#'c, #'a], [#'c, #'b], [#'c, #'c], [#'r, #'a, #'b], [#'r, #'b, #'c], [#'r, #'c, #'a]], q)
+  lost([[#'a, #'b], [#'b, #'c], [#'c, #'a]], q)

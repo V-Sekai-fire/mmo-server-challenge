@@ -1,0 +1,38 @@
+name: Cachix
+
+# Keeps the v-sekai-fire cache in step with flake.lock: install.sh fetches
+# FoundationDB and the devshell from it, and a box that misses them builds
+# FoundationDB itself, silently and slowly. Runs when the flake changes on
+# main, and by hand. Paths cache.nixos.org already has are not pushed.
+on:
+  push:
+    branches: [main]
+    paths: [flake.nix, flake.lock]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: cachix/cachix-action@v18
+        with:
+          name: v-sekai-fire
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      - name: Build the devshell, FoundationDB and vsrel (pushed by cachix-action)
+        run: |
+          nix build --no-link --print-out-paths \
+            "path:$PWD#devShells.x86_64-linux.default" \
+            "path:$PWD#packages.x86_64-linux.foundationdb" \
+            "path:$PWD#packages.x86_64-linux.vsrel" \
+            "path:$PWD#packages.x86_64-linux.flowrv" \
+            "path:$PWD#packages.x86_64-linux.vsrel-guest"

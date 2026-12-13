@@ -1,0 +1,425 @@
+# Changelog: the validation frontier
+
+Each round of frontier learning on the known unknowns of
+[`docs/tech-inventory.md`](docs/tech-inventory.md): the rows whose Validated
+column is blank. A level is one unknown with fixed attributes; success is
+written here before the run; each level has a planted lane that must fail, so
+a pass means the check can tell. A level with variance runs 8 seeds; regret is
+`1[s >= 1] - s/8`.
+
+## Round 4 (2026-12-13): CPU per player tick; written before the run
+
+The problem (operator: beat the leader's CPU per player tick): Hell Casino
+spends about 6.4 to 7.3 µs of server CPU per delivered player tick; main
+spends 16.2 µs at 8,000 players on the desk (about 15 after the desk's own
+netfilter and loopback costs). At 8,000 the user-space part is about 7.8 µs
+against the leader's about 2, and a third of it is `build_view` stamping and
+diffing every visible pair every tick.
+
+Level: **D8**, the desk's official-like split (server and FDB on CPUs 0-3 and
+8-11, the 4 physical cores of a c6in.2xlarge's 4 by 2; tide-bot on the rest),
+seed 42, an 8,000 hold (ramp by 2,000 a 20 s, 60 s judged). Score: server CPU
+per player tick over the held window (utime + stime over players online times
+20). Gate: the official conformance check (200 bots, 120 s) and the hold pass;
+then, in CI, invariant, gold, control and fuzz. A player is kept when it
+passes the gate and its CPU per player tick is lower than main's by more than
+the spread of three runs of main-derived builds (16.24, 17.05, 17.02 µs: 5%).
+
+Players:
+
+- **P1** history-mode visibility (`--history-vis 1`), after Hell Casino: no
+  per-pair visibility state. A viewer surveys every 4th tick (and on
+  arrival); visible at a survey when within 150, or within 155 and visible at
+  the previous survey, computed from the last 5 ticks' positions and the
+  survey's band list; enters and leaves are the two circles' difference;
+  other ticks send the last survey's members within 50. Simmed first
+  (`tools/sim/history_vis.cpp`, 1,200 players, 240 ticks, random turns every
+  tick, respawns as new players, every pair and tick against the rules): 0
+  violations on two seeds; a planted near radius of 40 caught (28.6M missed
+  near rows). Candidates touched 0.78 of today's scan with the leave pass,
+  about 0.26 of today's scan plus stamp and diff.
+  Result (D8, back to back on the desk): the official check CONFORMANT (near
+  0 of 90,745 and far 0 of 328,162 missed); the 8,000 hold passes (tick
+  jitter p95 20 / p99 26 ms); CPU per player tick 16.34 µs against main's
+  16.62 (−1.7%, inside the 5% spread): not kept. The survey ticks touch two
+  circles with a history lookup a candidate, which takes most of what the
+  near-only ticks save; `build_view` fell from 31.9% to 27.6% of the CPU.
+  The send path is 56% of the CPU (about 9.3 µs a player tick) on the desk.
+- **Correction (2026-12-13, measured before any send change):** the send
+  path is not the gap. Of main's 16.62 µs at 8,000, BPF puts 2.98 µs in the
+  bots' sockets receiving on loopback (the receive runs on the sender's CPU)
+  and 2.08 µs in Fedora's netfilter and SELinux: neither exists on the
+  official box. Transmit itself is 2.26 µs and our packing 1.71 µs.
+  `tools/sim/send_gso.c` agrees: our shape (a GSO message of two 1,400-byte
+  segments a viewer, 8,000 viewers, 8 threads) costs 2.67 µs a viewer tick
+  with a reader process draining the ports, in an empty network namespace;
+  batches of 64 change nothing, one message a segment doubles it. On a clean
+  box main is about 11.6 µs against the leader's about 7: `build_view` is
+  5.3 µs (the scan 1.26, the per-pair stamp set and diff about 1.5) against
+  the leader's about 0.9 for visibility, so visibility is the gap. D8 runs
+  in an empty network namespace from here (no netfilter); the loopback
+  receive stays and is subtracted from BPF when reported.
+
+### Round 4, level 2 (2026-12-13): the serial path to zero, FDB tuned; D8 in an empty network namespace
+
+Operator: reduce the serial portion to zero; FDB may be tuned. Utilization
+is reported a CPU at a time (0 to 100%), across the tick as framed
+sparklines (`tools/ci` BPF: `profile:hz:999` bucketed by ms since
+`World::step`'s entry). Main-thread phase wall times from uprobes.
+
+- **P2 phase visibility** (`--history-vis 2`, evaluate a pair on its due tick
+  or when near; `tools/sim/phase_vis.cpp` checks it against a model client:
+  0 violations, two planted lanes caught). Conformant both times (near 0 of
+  104,497 and far 0 of 436,004 missed). First version 16.72 and 17.20 µs
+  against main's 15.78; on due-quarter stamps with the Trust-Lean kernels
+  `circle_run` and `member_at` (server/lean/GarrisonPhase.lean: specified,
+  printer round trip proved, the evaluator equal to the specification on 600
+  cases, the C equal to Lean, planted lanes caught) 16.27 and 16.69 against
+  15.49 and 16.47: not kept. The work moves (three tree queries and two-pass
+  circles a viewer) rather than shrinks. Kept on branch frontier/phase-vis.
+- **P3 zero serial**: `tick_flush` walked every session to zero two counters
+  (about 1 ms a tick on the main thread); the counters now reset when a
+  session next receives, so it is O(1) (0.01 ms). The Morton keys sort with
+  one fixed-work primitive, a parallel LSD radix sort (4 passes of 8 bits;
+  equal to `std::sort` on 200 cases, `tools/sim/radix_sort_check.cpp`; 90
+  against 293 µs on one thread at 8,000). 8,000 holds: PASS 2 of 2 at 15.03
+  and 15.44 µs, main PASS 1 of 2 (p99 250 ms once) at 15.73 and 16.04: kept
+  for frontier success (2 of 2 against 1 of 2) and the serial path; the CPU
+  change (−4%) is inside the spread.
+- **FDB budget 1 ms: rejected.** 22,810 of 47,383 commits (48%) were
+  abandoned at the gate; the tick looked fine because half the rows never
+  reached FDB. The budget stays 20 ms.
+- **`--fdb-rv-chain`** (read versions from our own commit versions, under 2 s
+  old): read-version round trips 3.1 to 0 a tick, but the commit waits rose
+  0.71 to 1.05 ms and 1,183 colour conflicts (2.5%) appeared, measured at
+  budget 1; off by default until measured at 20.
+- Main thread at 8,000 (one CPU, 50 ms tick): `step` 25.6 ms; serial in it
+  `commit_start` 2.7 (colouring 0.5, read versions 0.4, commit waits 0.7),
+  `encode_and_grid` 1.2; parallel `build_views` 8.3, `send_views` 11.6;
+  `poll_until` between ticks 21.9. Every server CPU: a serial head 0 to 4 ms,
+  85 to 90% busy 5 to 22 ms, a tail to 30 ms, idle 30 to 50 ms.
+- Desk ramp from 6,000 by 1,000 (70 s steps): PASS to 9,000, FAIL at 10,000.
+  At 9,500 every server CPU is 85 to 98% busy from 4 to 30 ms and the dense
+  phases run 48 to 53 ms ticks: the limit there is CPU a player tick, not a
+  serial step (the head is about 4 ms, FDB 0.23 ms a tick).
+- The desk cannot split load as the official box does (a 32-vCPU load
+  generator on its own machine). Loopback runs the bots' receive on the
+  sender's CPU, about 18% of the server CPUs; steering it to the bots' CPUs
+  (`rps_cpus`) cuts the sender's tick wall 9.20 to 6.27 ms in
+  `tools/sim/send_gso.c`, but the 8 bot CPUs then stall (a VOID step at
+  7,000). Desk numbers stay unsteered and read pessimistic for the server.
+
+## Round 3 (2026-12-12): the tick's serial path, FDB kept; written before the run
+
+The problem: the tick's serial path limits the players held (Amdahl), not the
+CPU in all. The leader (Hell Casino, 22,000 held) claims its 16 ports from an
+atomic counter, overlaps building with async senders, encodes each 13-byte
+row once and copies runs of rows. Garrison keeps FoundationDB: every player's
+row is committed every tick, and the audit lane must still find every
+confirmed player in FDB. A candidate that drops or bypasses FDB is out.
+
+Gate (any failure drops a candidate): the 8-seed conformance check; the fault
+lanes, `split` included; the gold check; the audit lane (what a reader of FDB
+sees holds every confirmed player).
+
+Level: **L5b**, the paired probe at 4,000 players on the runner, periods 3 to
+4, seeds 3, 6, 106, 44, 1, 28, 19, 2 (round 2's crowd classes 1 to 8).
+
+Success, fixed before any result (amended before results, operator: "that
+needs to be frontier learning"; the first text kept a change on a paired
+significance test of tick p99, which is a cost, not frontier success): a seed
+succeeds when the probe's hold passes every check of the bot (tick jitter,
+input latency, visibility, odds, the crowd at the hotspot). s is the successes
+of 8, for the base and for the candidate sides of the same run (paired on the
+same runner). Regret of a level `1[s >= 1] - s/8`; a level with regret above 0
+is the frontier. A player is kept when it passes the gate and its s on the
+frontier level is higher than the base's s. Level search: when base and
+candidate both pass 8 of 8, the level is mastered and the next one runs at
+1,000 more players (L5c 5,000, L5d 6,000); when the base passes 0 of 8, the
+next one runs at 1,000 fewer. Cost, for ties only: per seed d = the
+candidate's tick jitter p99 minus the base's; among players of equal s the
+lower mean d wins, a tie by the paired standard error (n(Σd)² > 4(nΣd² −
+(Σd)²) or it is a tie) going to the simpler code. Server tick wall and cores
+per 1,000 players are side numbers; burning CPU off the serial path is
+allowed. The round reports which crowd classes moved.
+
+Planted lanes (calibration; the level counts only when both hold):
+
+- **null:** main against main; s must not rise.
+- **slow:** `--plant-slow 1500` (about 5 ms a tick of serial work at 4,000);
+  s must fall, or, where the base already fails, d must be above 0.
+
+Calibration, run before any player's result was read (runs 49079004683 and
+49079013197): the slow lane was found (s 6 to 4; d above 0 on all 8 seeds).
+The null lane was not: s rose 5 to 6 with the same code, seed 3 (class 1)
+flipping on "USE answered late 152 of 33,852", the intermittent late USE of
+fact 1198. One attribute changes: a player is kept when its s is at least 2
+above the base's (the null rose 1, the slow lane fell 2). One null run sets
+that margin, so a second null run checks it before a player is kept.
+
+The second null run (49079919204) rose 6 to 8 (classes 5 and 1, late USE
+answers again): the margin of 2 is not calibrated on the old main either. No
+player is judged on the old main. The level is recalibrated on main after
+P0fix (8b162ed), whose drain is the cause of those flips; P1b ran on the old
+main and moved nothing (s 6 to 6, mean d 0.0 ms), so it is dropped there.
+
+On main after P0fix, L5b is mastered: the base passed 23 of 24 seeds over
+three runs (null 49081226630: 8 to 7; P1 49081007558: 8 to 8, mean d −4.9
+ms; P2 49081016429: 7 to 8). Two single-seed spikes remain, tick p99 255 ms
+(seed 19, null candidate) and 994 ms (seed 3, P2 base), on code that passes
+those seeds in the other runs. By the level search the round moves to L5c
+(5,000 players, same seeds), where null, P1 and P2 run again.
+
+A finding on the real artifact (its own lane, not in any rate): on main, seed
+19 (class 7, the crowd interior) fails on both sides of the null run: about
+2,600 of 4,000 players connected, dropped connections above 140%, tick p99
+about 345 ms, and the server accepted illegal LAYER (25 to 34), locked LAYER
+and too-early USE messages.
+
+Players, one change each, in order, each kept only when frontier success rises:
+
+- **P0fix** a late tick drains every socket once before `poll_until` returns
+  (PR 66), the cause of seed 19 and of the late USE answers. Registered after
+  the finding, before its run. `tools/sim/late_rx.c` first: the returning loop
+  times out every session once ticks run just over 50 ms (buffers 400 and
+  16,000), and on 30 late ticks of 100 ages input to p99 640 ms; the draining
+  loop times out none, p99 input age at most 60 ms. The probe confirms on
+  L5b; its s also re-bases the players after it. Merged (8b162ed) on the
+  operator's call before its gate and probe finished; both run on main.
+  Probe (49080605195, old main against the fix): s 6 to 7 (class 1 to a
+  pass), within the null margin. Failure modes: the old main failed 2 seeds
+  with mass drops (dropped connections 99% and 324%, input latency p99 up to
+  1.2 s); the fix failed none that way. Its one failure (seed 1, class 5) is
+  tick time on the shared runner (p99 187 ms), with no drops.
+- **The schedule in vsrel** (`tools/aoi/dataflow.sh`, the operator's ask):
+  three blocks, each event placed when its inputs are: 58 schedules, 14 with
+  a block on tick 2 while a non-neighbour views tick 1, none reading a block
+  at the wrong tick; planted, a global barrier allows 0 run-ahead and a
+  missing wait gives 36 wrong reads (a brute-force count agrees on all).
+- **P1** `--fdb-budget-ms 1` in `run.sh` (20 on main). Found 8 of 8 lower
+  tick p99 on seeds 1 to 8 (PR 64); those seeds repeat one problem, so it
+  runs again on L5b.
+- **P1b** `--commit-timeout-ms 10` (40 on main): a commit lives a quarter as
+  long before it is abandoned and the next tick's commit writes the block
+  whole. Added before it ran (operator: reduce the FDB timeout). Its risk is
+  durability lag, which the audit lane in the gate bounds; PR 27's 5 s bound
+  failed, the 40 ms one passed (fact 1146), and nothing below 40 is measured.
+- **P2** the fanout copies runs of 13-byte wire rows from one Morton-ordered
+  array, filled in the same pass that sorts the players, in place of one copy
+  a record by player index; the frames carry the same bytes in the same order.
+  FDB keeps its 40-byte rows (amended before P2 ran: the audit needs the whole
+  row, so the wire rows cannot be the FDB value).
+- **P3** the fanout claims ports from an atomic counter; async senders,
+  64-message GSO batches.
+  Simmed first (`tools/sim/send_owners.c`, loopback, 8 threads, 20,000
+  viewers of 1,400 bytes): ports owned by one thread 14.80 ms a tick against
+  14.90 shared (−0.7%), batches of 64 14.04 (−5.8%), p99 within 1 ms; at
+  4,000 viewers no difference. The send's cost is the kernel's per datagram
+  and already scales with threads (4.9 ms on 4, 3.1 ms on 8), so P3 does not
+  run; the batch of 64 is a one-constant change kept for a later round.
+- **P2b** `scan_run2`, the view scan in two passes (Trust-Lean MicroC,
+  `server/lean/GarrisonScan.lean`): a straight-line pass writes one word a
+  candidate, which GCC vectorizes, then a compaction. Registered before its
+  run (operator: SIMT through Trust-Lean, "leantrust"). Simmed first on 5,000
+  players viewing one crowd, output equal to `scan_run` for every viewer:
+  2.3× at the server's `-O2`, 4.1× at `-O3 -march=x86-64-v3` (32-byte vectors).
+  `scan_run` is about 2% of server CPU, so a rise in s is not expected from it
+  alone; its gate is Lean's evaluator equal to `scanSpec` on the 400 seeded
+  runs and the C equal to those words (ASan, UBSan, planted lane).
+- **P4** the simulation per block: intents per port, the USE draws from
+  (seed, tick, player), no colour lockstep.
+- **P5** port groups as processes, only if P2 to P4 leave cores idle.
+
+Not measured by this round: the official c6in.2xlarge; the off-CPU time of
+the tick thread (the BPF profile samples on-CPU stacks only).
+
+## Capacity round (2026-12-12): toward the 25,000-player leaderboard
+
+Level: players held. The CI ramp on the GitHub runner (4 vCPU, server and bots
+together) is the validation set and runs sparingly; the training signal is the
+paired probe (`tools/ci/check.sh probe`, PR 43): 4,000 players held, 8 seeds,
+base and candidate on the same runner, server CPU per 1,000 players. Success
+before the run: a lower median with every seed passing, outside twice the A/A
+spread. The peer to match holds 25,000.
+
+- Commit gate on blocking time only (PR 38): kept. Failed FDB commits in the
+  ramp 37,305 of 74,458 (PR 32) to 68 of 100,479; CI ramp score 4,000 to 6,000.
+- A/A calibration (identical server code): paired changes about +/-5% per
+  seed, one +13% outlier. That is the noise floor.
+- Records copied in grid order (PR 45): not kept. Median -0.85% (6 of 8 seeds
+  lower, largest -5.4%), inside the noise floor.
+- Fly.io as a two-machine scoring box: not viable. Its private network is
+  IPv6 only with a path MTU of 1,370, so 1,400-byte datagrams are dropped
+  (score 0 at 1,000). Measured with ping; the runner (PR 37) and dual-stack
+  sockets (PR 40) are merged but unused for scoring.
+- Profile on the runner at 6,000 (BPF): `build_view` 31% of server samples,
+  `send_views` 11%, memcpy 7%; the tick thread alone about 0.7 CPU.
+
+Next frontier: the tick thread's serial work and `build_view`'s per-candidate
+scan, which grow with crowd density; micro-copies are below the noise floor.
+
+## Round 1 (2026-12-11): levels written before the run
+
+Order: the unknowns that can stop the plan first.
+
+- [x] **L1 FDB on a clean box.** In a fresh `ubuntu:24.04` container,
+  an install script as root downloads Apple's official
+  `foundationdb-clients_8.0.1-1_amd64.deb` and
+  `foundationdb-server_8.0.1-1_amd64.deb` from the GitHub release, installs
+  them, and the database reports available. Success: `fdbcli --exec status`
+  says the database is available within 120 s of the install ending, with no
+  prompt. Planted lane: a release URL that does not exist must make the script
+  fail. One run (no seed variance).
+  Result: **pass**. `tools/validate/l1_clean_box.sh` on the desk with podman:
+  the packages installed as root with no prompt, `fdbserver --version` said
+  `FoundationDB 8.0 (v8.0.1)`, and the database was available at the first
+  `status` after the install (0 s). The planted lane failed: curl exit 22, a
+  404 on the missing release. The install took 27 s for both lanes together.
+  Not measured: the official box (systemd starts the service there; the
+  container starts `fdbmonitor`).
+- [x] **L2 FDB commit at 20 Hz.** One transaction a tick that sets one row a
+  player (32-byte key, 64-byte value), committed every 50 ms for 400 ticks.
+  Levels: 200, 1,000 and 5,000 players. Seeds 1 to 8 draw the keys and values.
+  Success of a seed: commit latency p99 at most 25 ms (half the tick) and no
+  commit over 50 ms. Planted lane: one transaction a row (each committed on its
+  own) must fail at 1,000 players. Against the desk's FDB 7.4.10, one process,
+  memory engine: not the official box, not 8.0.1.
+  Result: `tools/validate/l2_run.sh` (`l2_commit.c`). 200 players: **8 of 8**
+  (p99 2.9 to 10.3 ms, worst commit 33.1 ms). 1,000 players: **8 of 8** (p99
+  17.7 to 18.9 ms, worst 23.7 ms). 5,000 players: **0 of 8** (p99 33.2 to
+  36.9 ms, worst 42.7 ms: under the tick, over half of it). The planted lane
+  failed 8 of 8 at 1,000 players (p50 about 1,070 ms a tick), so the level is
+  calibrated. No cell is partial, so this round has no frontier cell; the limit
+  of one commit of every player row a tick lies between 1,000 and 5,000
+  players on this desk. The planted lane ran 40 ticks a seed, not 400.
+- [x] **L3 FDB C ABI pairing.** A C program built against the installed
+  `fdb_c.h` selects the library's own maximum API version, sets, reads back and
+  clears a key. Success: the value read equals the value set. Planted lane:
+  selecting an API version above the library's maximum must fail with an error
+  code, not run. One run.
+  Result: **pass**. `tools/validate/l3_abi.c` against the desk's FDB 7.4.10
+  (API 740) and, in a clean `ubuntu:24.04` with L1's 8.0.1 install, against
+  8.0.1 (API 800): the value read back equal both times. The planted lane
+  failed both times with error 2203, "API version not supported" (API 800 on
+  7.4.10, API 999 on 8.0.1). Spike 6010's UNIMPLEMENTED abort came from a header
+  and library of different versions; a host that selects the library's own
+  maximum does not hit it.
+- [x] **L4 The bridge round trip.** Withdrawn before its run: the bridge is
+  the challenge's harness, outside Garrison's zones of control (`web/` and the
+  server, AGENTS.md). As written: `tide-bridge` in front of `tide-server`, a
+  WebSocket client sends `HELLO` on `/ws`, a reply within 2 s for
+  `HOTSPOT_SEED` 1 to 8; planted lane, the bridge pointed at a closed port.
+- [x] **L5 Godot loads glTF 2.1.** Withdrawn before its run: the Godot client
+  left the plan (6006), so nothing in the plan loads glTF in Godot. As written:
+  Godot 4.8 (the desk's linux editor build, headless) loads a glTF whose
+  `asset.version` is `"2.1"`; success, `GLTFDocument.append_from_file`
+  returns `OK` with the one mesh.
+- [ ] **L6 Lottie frame time** (written before its run; renderer and driver
+  set by 6006). N units on a 1280x720 canvas, each showing one of 8 animated
+  Lottie files drawn by ThorVG's webcanvas through the frame cache; a vsrel
+  relation, run in the page as WebAssembly, picks each unit's animation and
+  frame from its state and the tick. Levels: N = 100, 500 and 1,000. Seeds 1
+  to 8 place the units and pick their states. Success of a seed: over 600
+  frames in headless Chromium, frame time p99 at most 16.7 ms. Planted lane:
+  one live ThorVG animation a unit (no cache) must miss the budget at N = 500.
+
+Next round's candidates for L2 (one attribute each):
+
+- [ ] Commit only the rows that changed this tick (most players stand still).
+- [ ] Split the tick's rows over several transactions committed in parallel.
+- [ ] Run more FDB storage processes on the box's 8 vCPUs.
+- [ ] Add 2,000 and 3,000 players as levels to place the limit.
+
+Winner rule: not used this round (no competing players); each level passes or
+fails on its own.
+
+## Round 2 (2026-12-12): capacity, the spatial structure; written before the run
+
+The problem: hold as many players as the official scoring holds (a peer entry
+holds 25,000). Main scores 6,000 on a 4-vCPU GitHub runner (CI ramp after PR
+38) and 7,500 to 8,000 on the desk. At 6,000 on the runner `build_view` is 31%
+of the server, `send_views` 11%, and the tick thread about 0.7 CPU (spike PR
+48, `tools/aoi/README.md`). The leaderboard ranks by players held, so
+correctness gates and speed is the objective.
+
+Objectives, in order:
+
+1. **Gate (must hold; any failure drops a candidate whatever its speed):** the
+   8-seed conformance check; the fault lanes, `split` included; the gold check
+   (`tools/gold`): every pair on every tick, 0 violations clean, and the planted
+   split brain found.
+2. **Training signal:** the paired probe (`probe` input of the conformance
+   workflow): base `main` and the candidate on the same runner, one run each,
+   order alternating by seed; server CPU in cores per 1,000 players over the
+   60 s judged window at a fixed load. Lower is better.
+3. **Validation, used sparingly (limited resources):** one ramp for a kept
+   candidate only, against main's last ramp (6,000).
+
+Levels (fixed attributes; 8 seeds each):
+
+- **L5a** probe at 2,000 players (the runner below saturation); its judged
+  window covers hotspot periods 1 to 2 (ticks about 1,600 to 2,900).
+- **L5b** probe at 4,000 players (two thirds of main's ramp score); periods 3
+  to 4 (ticks about 3,900 to 5,200, measured on run 49033716937).
+
+Seeds are problems, not repeats. A seed draws only the hotspot path, and every
+period jumps exactly 3,000 units, so the crowd packs equally tightly on every
+seed (docs/CORE.md); what a seed changes is where the crowd stands. The terrain
+keeps the hotspot on the coast (x 1,000 to 1,550), so a level's 8 seeds are
+chosen, one each, for 8 situations of the crowd (radius 155) against the
+spatial structure's boundaries in the judged periods, by
+`tools/frontier/seeds.cpp` on the server's own path code (first seed of each
+class among seeds 1 to 2,000):
+
+| class | the crowd in the judged periods | L5a seed | L5b seed |
+| --- | --- | --- | --- |
+| 1 | on the top Morton split y=5000 | 36 | 3 |
+| 2 | the jump crosses y=5000 in the window | 1 | 6 |
+| 3 | on a second-level split y=2500 or 7500 | 34 | 106 |
+| 4 | on a third-level split y=1250+2500k | 6 | 44 |
+| 5 | on the x=1250 split | 3 | 1 |
+| 6 | at the world's y edge | 27 | 28 |
+| 7 | interior, 400+ units from every split | 16 | 19 |
+| 8 | x=1250 and a y split cross in the crowd | 2 | 2 |
+
+A class a candidate fails is a finding about that boundary, not noise: the
+round reports which classes moved, not only how many.
+
+Success of a seed, fixed now: the candidate's probe bot passes its hold, and
+its change in cores per 1,000 players is below minus twice the A/A spread,
+the spread being the largest absolute change the null lane shows on that level
+(the spike measured about 5% a seed, so about -10%). Regret of a level
+`1[s >= 1] - s/8`. Winner rule: lowest mean change over the 8 seeds; a tie
+within twice the seed spread goes to the simpler code.
+
+Planted lanes (calibration: a level counts only when both pass 8 of 8):
+
+- **null (A/A):** the candidate is main itself; it fixes the spread, and no
+  seed may pass the success bar (a probe that finds gains in no change cannot
+  rank anything).
+- **slow:** a planted per-player cost (`--plant-slow N`, N hash rounds a live
+  player a tick on the tick thread), sized to about +20% at load, must be
+  seen on every seed as worse than plus twice the spread. Desk calibration at
+  2,000 players: N = 1000 adds about 5%, within the desk's run-to-run noise.
+
+Players, one change each, in order (each kept only when frontier success
+rises), following the parked spike's resume (PR 48):
+
+- **P0** main: the uniform 25-unit cell grid and row-major blocks (the base).
+- **P1** Morton cell key for the grid and the blocks: the 16 blocks become
+  contiguous Morton ranges (spike step 1).
+- **P2** views per sub-sim from the halo boxes' Morton intervals (step 2).
+- **P3** the phased outer ring: the 50 to 155 unit ring read a quarter a tick,
+  `(tick + id) % 4` (step 3; the rules allow 4 ticks for far updates).
+- **P4** predictive: boxes widened by 5 units a tick, rebuilt every k ticks.
+- **P5** a per-axis CDF warp of the positions under the Morton key (non-uniform
+  cells where the hotspot crowds), after Flood (doi:10.1145/3318464.3380579)
+  and Extended Morton Codes (doi:10.1145/3105762.3105782).
+
+The 2D Morton boxes, halos, rings and the phased scan were simmed in vsrel by
+PR 48 (parametric, 2D and 3D, planted lanes caught); P1 to P3 implement them.
+The Morton broadphase follows Lauterbach et al. 2009
+(doi:10.1111/j.1467-8659.2009.01377.x).
+
+Not measured by this round: the official c6in.2xlarge (the runner and the desk
+stand in; compare runs with each other, not with the leaderboard).
