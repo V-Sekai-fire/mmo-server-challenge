@@ -1,6 +1,0 @@
-// The regions: every contiguous Morton range, with its bounding box (control).
-run (q):
-  fresh (t, region, bx):
-    tmpl(t)
-    regions(t, region, bx)
-    q == [region, bx]
