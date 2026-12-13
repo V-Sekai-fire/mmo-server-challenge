@@ -585,7 +585,7 @@ void Udp::send_batch(size_t si, std::vector<Out> &q) {
 			}
 			break;
 		}
-		for (int i = 0; i < r; i++) stats.bytes_out += msgs[done + i].msg_len;
+		for (int i = 0; i < r; i++) stats.bytes_out += msgs[done + i].msg_len, stats.dgrams_out += segs[done + i];
 		done += (size_t)r;
 	}
 	for (size_t i = done; i < segs.size(); i++) stats.tx_drops += segs[i];
