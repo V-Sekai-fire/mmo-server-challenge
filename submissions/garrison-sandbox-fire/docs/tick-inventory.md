@@ -96,6 +96,24 @@ bots' receive and the desk's firewall are taken out. Not known: what a tick cost
 rather than memory (5,048 rows of about 40 bytes, about 200 KB a process a tick), and how the four processes agree
 on a tick within its 50 ms.
 
+### 10b: the world as a cell space, read by AOI, as relstore does it (2026-12-13)
+
+10a read the whole world in one blocking get at this tick's version: about 40 ms, the wrong use of FDB. The layer
+should read last tick's world at its own committed version (no GRV, no durability wait, inside FDB's MVCC window),
+and only each viewer's neighbourhood. Reuse hidama-logic-store (relstore), not Garrison's bespoke `tuple_key`:
+
+- Tuple layer: `StoreTuple.h` (FDB string-tuples, `strinc` for prefix ranges, integers as fixed-width big-endian
+  bytes inside `0x02` string elements, so lexicographic key order is numeric order).
+- Spaces: named leading string-tuple prefixes (as relstore's `edb`/`edbr`/`rule`/`asset`/`flowrv`), readable by any
+  FDB client, not an FDB directory layer of allocated short ids.
+- The world space keyed `(space, mortonCell, playerId)` -> row. A viewer at cell c reads one `getRange` over the
+  cells its AOI covers (a contiguous key range, because the cell is fixed-width big-endian), at `committed_max`.
+
+Success: conformance 25 of 25 with visibility sourced from the cell-space read (not memory); the per-viewer read
+bounded well under the tick; a leader-style write of only changed rows. Measured against 10a's whole-world read and
+today's memory visibility. This is the step that makes Garrison an FDB layer rather than a server that journals to
+FDB, and the precondition for step 10's multiple processes.
+
 ### 10a: the world from FDB, measured first (2026-12-13)
 
 Before the ports are split, the one unknown the pre-registration names: what it costs a process to read the world
