@@ -4,7 +4,9 @@
 // spin a little, then sleep on the generation (a tick is 50 ms; they must not
 // burn the cores the network and FDB threads need between ticks).
 #pragma once
+#include "buggify.hpp"
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -71,6 +73,8 @@ class TickPool {
 	}
 	void share(int t) {
 		if (t >= parts_) return;
+		// BUGGIFY: a worker wakes late, so the others take its items (one thread may run several, another none)
+		if (t != 0 && BUGGIFY) std::this_thread::sleep_for(std::chrono::microseconds(300));
 		for (size_t lo; (lo = next_.fetch_add(grain_, std::memory_order_relaxed)) < n_;)
 			(*fn_)(lo, std::min(n_, lo + grain_), t);
 	}

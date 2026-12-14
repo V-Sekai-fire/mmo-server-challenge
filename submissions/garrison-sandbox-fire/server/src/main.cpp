@@ -23,6 +23,7 @@
 //   --blocks K    blocks a tick (default 16): each a core's job and one FDB transaction
 //   --reach R     cells a player's tick may write (default 0, Tidepool); sets the colouring
 //   --plant-shared-row 1  planted lane: every block writes one row; FDB must refuse
+#include "buggify.hpp"
 #include "world.hpp"
 #include <cstdio>
 #include <cstdlib>
@@ -66,6 +67,7 @@ int main(int argc, char **argv) {
 	}
 	FdbLayer fdb;
 	int buggify = atoi(arg(argc, argv, "--buggify", "0"));
+	buggify::pct = buggify; // the layer's own sections (buggify.hpp), at the same percent as FDB's client buggify
 	if (!fdb.open(cluster, buggify) || !fdb.reset()) {
 		fprintf(stderr, "fdb: cannot open and clear the tidepool subspace\n");
 		return 1;
