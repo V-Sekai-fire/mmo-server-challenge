@@ -72,7 +72,16 @@ kept; a row inside it is checked when it is done.
   ceiling. Success: `pps_allowance_exceeded` logged at each ramp step.
   - [ ] #19 PPS allowance on a c6in
 
+- [ ] **Level 10**, structural, the layer by processes (#30); expected: not
+  known, measured first. Success: conformance 25 of 25; tick wall time (fanout)
+  falls; ns a record, without the loopback and firewall charges, not worse
+  beyond the judge's resolution; CI's ramp holds par.
+  - [ ] #30 one process a core, ports split, the world and the tick in FDB
+
 ## Not decided yet
+
+- [ ] Whether level 10 runs before level 2: it changes what every later level
+  measures (each process's own tick and send), so its shares would rebase them.
 
 - [ ] Run level 1 first: every metric after it needs its records counter, and
   its shares replace the desk's loopback shares the expected column uses.

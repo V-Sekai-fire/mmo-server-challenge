@@ -56,6 +56,7 @@ Each step is pre-registered as a frontier level in
 | 8 | [ ] | 4 | Connected socket a player (`SO_REUSEPORT` + `connect`): the route and address are cached, no `msg_name` | kernel send (`ip_route_output` 3.8%, lookups) | 5-15% of send | medium | - | - |
 | 8 | [ ] | 7 | `SO_NO_CHECK` (no UDP checksum on IPv4) | `ip_make_skb` csum | small (ENA offloads) | small | 47.1% | 2.12x |
 | 9 | [ ] | 19 | Watch the ENA PPS allowance (`ethtool -S`: `pps_allowance_exceeded`): AWS shapes, then drops, packets above an instance's PPS limit (web). At one datagram a player-tick, 22,000 players is 440,000 packets a second; if that is over the allowance, packet count is the ceiling, not CPU | measurement | decides 1 vs 4 | small | 47.1% | 2.12x |
+| 10 | [ ] | 30 | **The layer by processes**: one Garrison process a core beside that core's fdbserver, each its own FDB client (`fdb-net` thread), the 16 UDP ports split between them, the world shared through FDB, the tick boundary agreed through FDB (a design rule of FDB layers: scale by client processes, not one process's threads). Today one process holds a 4-thread pool and one `fdb-net` on CPUs 0-3, and the 4 sibling fdbservers are 74-86% idle | the process shape: FDB client, tick wall time | unknown; a structural step, measured first | large | re-runs the fixed point | - |
 | | | | **the fixed point**: the kernel send, one datagram a player a tick (`TICK_END`, every player every tick: `docs/CORE.md`), is on top at 45% and no row cuts it | | | | **47.1%** | **2.12x** |
 
 **On the box.** The desk's floor is mostly loopback: the bots' receive runs
@@ -75,3 +76,22 @@ datagrams a second at 21,500 players).
 is per viewer, not per record. Step 1 (#23, a profile over the wire with a
 records counter) settles all three and re-runs this iteration on measured
 shares.
+
+## The layer by processes (#30, 2026-12-13)
+
+Garrison is an FDB layer, and FDB layers scale by client processes: one fdbserver a core is already how `run.sh`
+runs the cluster, but the game server is one process, a 4-thread tick pool and a single `fdb-net` thread, pinned to
+one hyperthread a core. The shape the owner chose (2026-12-13):
+
+1. One Garrison process a core, pinned beside that core's fdbserver, each with its own FDB client.
+2. The 16 UDP ports split between them (4 each on the box), so a player belongs to the process owning its port, and
+   each process simulates, views and sends for its own players.
+3. The world shared through FDB: a process commits its players' rows and reads the rows its viewers need.
+4. The tick boundary agreed through FDB (a tick key each process watches, or the commit version), so the processes
+   step together.
+
+Measured before it (the loopback baseline, CHANGELOG 2026-12-13): at 5,048 players the four tick threads are each
+32-47% busy, two thirds of it in `send_batch`, and the server's real cost is about 1.15 of the box's 8 vCPUs once the
+bots' receive and the desk's firewall are taken out. Not known: what a tick costs when the world comes from FDB
+rather than memory (5,048 rows of about 40 bytes, about 200 KB a process a tick), and how the four processes agree
+on a tick within its 50 ms.
