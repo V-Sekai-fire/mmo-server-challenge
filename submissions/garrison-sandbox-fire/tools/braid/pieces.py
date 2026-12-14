@@ -11,10 +11,10 @@ import sys
 
 src = open(sys.argv[1]).read()
 out = sys.argv[2]
-head = "run (q):\n  perm("
+head = "solve (q):\n  perm("
 i = src.index(head) + len(head)
 if src[i] != "[":
-    sys.exit("pieces.py: the run clause must start with perm([...], q)")
+    sys.exit("pieces.py: the solve clause must start with perm([...], q)")
 depth, j, start, events = 0, i, i + 1, []
 while True:
     c = src[j]
@@ -34,6 +34,6 @@ if len(set(events)) != len(events):
 name = os.path.basename(sys.argv[1])[: -len(".vsrel")]
 for k, e in enumerate(events):
     p = os.path.join(out, f"{name}.{k}.vsrel")
-    piece = src.replace("run (q):\n", f"relation first(x, l):\n  fresh (r):\n    [x, & r] == l\n\nrun (q):\n  first({e}, q)\n", 1)
+    piece = src.replace("solve (q):\n", f"relation first(x, l):\n  given (r):\n    [x, & r] =~ l\n\nsolve (q):\n  first({e}, q)\n", 1)
     open(p, "w").write(piece)
     print(p)
