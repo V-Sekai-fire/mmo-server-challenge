@@ -1,9 +1,9 @@
-# Tick level 1's wire: an ipvlan (L2) on enp2s0f0u2u1, so the bots container owns an address on a physical NIC in its own network
-# namespace (no host firewall in its path). ipvlan, not macvlan: the child shares the USB NIC's own MAC, so the
-# r8152's receive filter (reset whenever it re-enters promiscuous mode) never drops frames sent to the container. No IPAM: the container script sets its address on 10.77.0.0/24.
+# Tick level 1's wire: a macvlan on enp2s0f0u2u1, so the bots container owns an address on a physical NIC in its own
+# network namespace (no host firewall in its path). macvlan, not ipvlan: each container start brings a fresh MAC, and
+# the router between the NICs blocks a source MAC and IP after a burst of new flows (2026-12-13: the USB NIC's own
+# MAC stayed blocked). No IPAM: the container script sets its address on 10.77.0.0/24.
 [Network]
 NetworkName=garrison-wire-bots
-Driver=ipvlan
-Options=mode=l2
+Driver=macvlan
 Options=parent=enp2s0f0u2u1
 IPAMDriver=none
