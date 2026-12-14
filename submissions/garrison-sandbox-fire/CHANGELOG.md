@@ -7,6 +7,19 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Tick level 1, part 2: over the wire, first run (2026-12-13)
+
+Same server (main, `run.sh`, CPUs 0-3,8-11, port 7400, `setup.sh`'s sysctls applied), 200 held bots in netns
+gbots on the USB NIC (RTL8156) through the router to `enp6s0`: PASS (jitter p95 12 ms, input p95 52 ms). The
+server's 4,326 packets a second leave on `enp6s0` (about one a bot a tick) and the bots' 450 a second arrive there.
+Measured with one rule on both sides, BPF counting datagrams queued into a socket while that thread is inside
+`__sys_sendmmsg`, 15 s each: loopback 60,197 of 66,390 (90.7%), the wire 10,421 of 64,691 (16.1%). (Counting by
+thread name instead gives 72% on the wire: a softirq runs on whatever thread the interrupt lands on.) The 16% left
+is the bots' receive still on the server's cores: the USB NIC's xHCI (0000:02:00.0, IRQ 40) had irqbalance's
+affinity CPUs 1,9, a tick core and its fdbserver sibling. `netns.sh up` now pins the NIC's controller interrupts to
+the bots' CPUs (4-7,12-15) with irqbalance stopped while the wire is up; `down` starts it again. Not yet: the rerun
+with the interrupts pinned (level 1's rule: about 0%), and the records check `bytes = 13·records + c·datagrams`.
+
 ## Tick level 1, part 2: the loopback baseline for the wire (2026-12-13)
 
 Level 1's second rule is that the bots' receive no longer runs inside the server's send. Measured on loopback, the
