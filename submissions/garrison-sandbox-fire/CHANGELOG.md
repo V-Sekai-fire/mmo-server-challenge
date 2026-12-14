@@ -7,6 +7,22 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Tick level 1: the wire abandoned; the loopback baseline at 5,048 (2026-12-13)
+
+The wire (the bots on a USB NIC, by a network namespace, then rootful quadlets on macvlans) never held 5,048:
+every run lost all its bots at 2,000 to 2,500 players, through the router or (once) a direct cable, joining 1,000
+or 250 at a time, and the bots' adapter (r8152) then sent next to nothing until its link was reset. One run logged a
+malformed INFO frame (a name with two wrong bytes) seen only over the wire; the loopback holds had none. Not
+resolved; the desk went back to vanilla networking and the levels' "Where" is now loopback (docs/tick-frontier.md).
+
+Baseline, measured: main through `run.sh` (CPUs 0-3,8-11, port 7400, the desk's namespace, `setup.sh`'s
+sysctls applied), 5,048 held bots on 4-7,12-15, BPF for 15 s at 199 Hz: no late ticks, worst tick 41.6 ms
+(budget 50), sim 6.2 ms, fanout 14.2 ms, FDB 0.2 ms, 87 MB/s out. The tick cores 38-51% busy, the fdbserver
+siblings 14-26%: the server uses about 1.5 CPUs, so the limit is the tick's tail, not CPU. Of the server's samples
+60% are inside `sendmmsg` (on loopback the bots' receive, `_raw_spin_unlock_irqrestore` 7.3%, and the desk's
+firewall, netfilter about 9%); in user space `build_view_node` 7.9%, `TickPool::work` and `parallel_for` 5.4%
+(level 2's spin), `send_tick` 3.2%, `emit_view` 3.1%, `was_within` 2.7%.
+
 ## Tick level 1, part 2: over the wire, first run (2026-12-13)
 
 Same server (main, `run.sh`, CPUs 0-3,8-11, port 7400, `setup.sh`'s sysctls applied), 200 held bots in netns

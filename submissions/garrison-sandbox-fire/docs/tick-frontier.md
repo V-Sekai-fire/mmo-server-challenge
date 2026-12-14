@@ -7,9 +7,13 @@ kept yet.
 
 ## Fixed for every level
 
-- **Where:** the desk over a wire (step 1's network namespace on a USB NIC,
-  2.5 Gbit/s), the box's processes on CPUs 0-3,8-11 and the bots on
-  4-7,12-15, by `tools/ci/profile_hold.sh`.
+- **Where:** the desk on loopback, in its own network namespace (amended
+  2026-12-13, before any level was judged: the wire through the home router
+  lost every bot past about 2,000 to 2,500 players, so the desk went back to
+  vanilla networking); `run.sh` on CPUs 0-3,8-11 and the bots on 4-7,12-15.
+  On loopback the bots' receive and the desk's firewall run inside the
+  server's `sendmmsg`, so a level's ns a record carries them on both sides of
+  its comparison; read the user-space buckets for the target.
 - **Load:** 5,048 players held, the step's build against the last kept build.
 - **Seeds:** 8 a level, each a different crowd situation against the Morton
   split lines, from `tools/frontier/seeds.cpp` (not seeds 1 to 8).
