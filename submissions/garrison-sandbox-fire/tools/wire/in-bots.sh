@@ -5,4 +5,5 @@ set +u; source /mnt/fire/3-interactor/mmo-server-challenge/target/harness-devshe
 ip link set eth0 up && ip addr add "$ADDR" dev eth0
 cd /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire
 exec /mnt/fire/3-interactor/mmo-server-challenge/target/release/tide-bot --host "$SERVER" --port 7400 --seed 42 --transport udp --terrain terrain.txt \
-	--mode hold --count "$COUNT" --secs "$SECS"
+	--mode hold --count "$COUNT" --secs "$SECS" \
+	--start "${START:-1000}" --step "${STEP:-1000}" --step-secs "${STEP_SECS:-60}"

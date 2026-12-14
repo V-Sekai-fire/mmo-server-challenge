@@ -1,7 +1,8 @@
 # Tick level 1's bots: %i held tide-bots (the harness devshell's build) at 10.77.0.2 on the USB NIC's macvlan, on
-# the bots' CPUs, for SECS seconds (5,048 take about 4.5 minutes to join).
+# the bots' CPUs, for SECS seconds. They join 250 every 15 s: the router between the NICs blocks a source address
+# after a burst of about 1,000 new UDP flows (2026-12-13: 192.168.1.232, then 10.77.0.2), so the address is new too.
 [Unit]
-Description=Garrison wire: %i held bots in a container on enp2s0f0u2u1 (10.77.0.2) against 10.77.0.1:7400
+Description=Garrison wire: %i held bots in a container on enp2s0f0u2u1 (10.77.0.2) against 10.77.0.1:7400 (from 10.77.0.12)
 After=garrison-wire-server.service
 
 [Container]
@@ -13,7 +14,7 @@ SecurityLabelDisable=true
 Ulimit=nofile=1048576:1048576
 Volume=/nix:/nix:ro
 Volume=/mnt/fire/3-interactor/mmo-server-challenge:/mnt/fire/3-interactor/mmo-server-challenge
-Environment=ADDR=10.77.0.2/24 SERVER=10.77.0.1 COUNT=%i SECS=900
+Environment=ADDR=10.77.0.12/24 SERVER=10.77.0.1 COUNT=%i SECS=900 START=250 STEP=250 STEP_SECS=15
 PodmanArgs=--cpuset-cpus=4-7,12-15
 Exec=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/tools/wire/in-bots.sh
 
