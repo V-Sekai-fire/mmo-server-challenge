@@ -7,6 +7,17 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Step 10b, part 1: the FDB keys reuse relstore's tuple layer (2026-12-13)
+
+Garrison keyed its FDB spaces with a bespoke codec (`put_str`/`put_int`, FDB tuple integers `0x14`). It now uses the
+vendored relstore tuple layer (`server/src/vendor/logicstore/StoreTuple.h` from V-Sekai-fire/hidama-logic-store,
+Apache-2.0): each element a 0x02-prefixed, 0x00-escaped byte string, `strinc` for a prefix range, and an integer as
+one element of 8 big-endian bytes. The big-endian fixed width is the point: a numeric range (a block, and next a
+Morton cell for an AOI) is a contiguous key range, which the directory-free named spaces (`tidepool/block`,
+`tidepool/cell`, ...) read with one `getRange`. Verified: the conformance check with `--audit 20` (reads every block
+back from FDB and checks it against what was written) is CONFORMANT, 25 of 25, audit 0/2066 bad, 0 unread/lost/stale/
+split. A pure codec change, no behaviour change; it sets up the cell space and the AOI read (step 10b parts 2-3).
+
 ## BPF study: the desk overcharges the server by about a third (2026-12-13)
 
 `tools/ci/sendmmsg_split.sh` splits the server's samples: the time inside `sendmmsg` into the real send, the bots'

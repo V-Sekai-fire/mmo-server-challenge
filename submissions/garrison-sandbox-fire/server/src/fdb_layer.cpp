@@ -8,25 +8,21 @@
 #include <foundationdb/fdb_c.h>
 #include <pthread.h>
 #include <thread>
+#include "vendor/logicstore/StoreTuple.h"
 
 static bool check(fdb_error_t e, const char *what) {
 	if (e) fprintf(stderr, "fdb: %s: %s\n", what, fdb_get_error(e));
 	return e == 0;
 }
 
-static void put_str(std::string &k, const char *s) {
-	k += '\x02';
-	k += s;
-	k += '\0';
-}
-
+// Keys are relstore's FDB string tuples (vendor/logicstore/StoreTuple.h): each element a 0x02-prefixed, 0x00-escaped
+// byte string, so any FDB client reads them. An integer is one element of 8 big-endian bytes, so a numeric range
+// (a block, a cell, a Morton range for an AOI) is a contiguous key range.
+static void put_str(std::string &k, const char *s) { netphys::store::encodeElement(k, netphys::ByteView(s)); }
 static void put_int(std::string &k, int64_t v) {
-	// the tuple layer's positive integer: 0x14 + byte count, big-endian
-	uint8_t b[8];
-	int n = 0;
-	for (uint64_t u = (uint64_t)v; u; u >>= 8) b[n++] = (uint8_t)u;
-	k += (char)(0x14 + n);
-	for (int i = n - 1; i >= 0; i--) k += (char)b[i];
+	char b[8];
+	for (int i = 7; i >= 0; i--) b[i] = (char)(uint8_t)((uint64_t)v >> (8 * (7 - i)));
+	netphys::store::encodeElement(k, netphys::ByteView(b, 8));
 }
 
 // Block until f is ready. The wait itself rarely fails; when it does, say so
@@ -64,9 +60,7 @@ void BlockTxn::set_block(uint32_t b, std::string packed) {
 	}
 }
 void BlockTxn::clear_blocks_from(uint32_t b) {
-	std::string end = tuple_key("block");
-	end += '\xff';
-	ops_.push_back({true, tuple_key("block", b), end});
+	ops_.push_back({true, tuple_key("block", b), netphys::store::strinc(tuple_key("block"))});
 }
 void BlockTxn::guard_cells(uint32_t lo, uint32_t hi) { ranges_.push_back({tuple_key("cell", lo), tuple_key("cell", (int64_t)hi + 1)}); }
 void BlockTxn::set_name(uint32_t id, const std::string &name) { ops_.push_back({false, tuple_key("name", id), name}); }
@@ -106,7 +100,7 @@ bool FdbLayer::open(const std::string &cluster_file, int buggify_pct) {
 bool FdbLayer::reset() {
 	std::string b;
 	put_str(b, "tidepool");
-	std::string e = b + '\xff';
+	std::string e = netphys::store::strinc(b);
 	// FDB's retry loop inside a 10 s timeout, and a fresh transaction when that
 	// timeout fires: under buggify a set timeout can fire early, and a retryable
 	// error (proxy memory limit) must not stop the server before it starts. Ten
@@ -358,7 +352,7 @@ bool FdbLayer::read_world( std::string &out) {
 	// Retried through on_error like any FDB reader: under buggify the read
 	// itself fails (proxy memory limit, timeouts), and an unread block must
 	// not count as a mismatch. false: still unreadable after the retries.
-	std::string lo = tuple_key("block"), hi = lo + '\xff'; // the whole block subspace
+	std::string lo = tuple_key("block"), hi = netphys::store::strinc(lo); // the whole block subspace
 	FDBTransaction *tr;
 	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
 	set_timeout(tr, world_read_ms); // bounded: under the 40 ms tick, so a slow read fails instead of eating it
