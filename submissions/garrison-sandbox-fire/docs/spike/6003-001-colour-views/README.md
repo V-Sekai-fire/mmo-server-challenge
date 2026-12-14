@@ -11,7 +11,7 @@ crowd lands on one or two threads. Do the views follow the blocks instead?
 | Run | Flags |
 | --- | --- |
 | baseline | none |
-| views-by-block | `--views-by-block 1`: each block's viewers built and sent by whichever thread takes the block next |
+| views-by-block | `--views-by-block 1`: each block's viewers built and sent by whichever thread takes the block next (tied on 8 seeds, dropped: `CHANGELOG.md`) |
 | block-cost | plus `--block-cost 1`: blocks cut at equal cumulative view cost (1 + last tick's visible count) |
 | blocks64 | plus `--blocks 64` |
 | view-chunk64 | `--view-chunk 64`: viewers handed out 64 at a time, blocks unchanged |

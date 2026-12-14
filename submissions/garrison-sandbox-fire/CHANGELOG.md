@@ -157,6 +157,23 @@ s, the counter is non-zero and S is within 5% of 100 (the level's rule: the
 counter matches bytes sent / 13). A miss is recorded with the measured S and
 what the other bytes are. Not this part: the wire (#23's network namespace on a
 USB NIC needs root, outside this session's sandbox), so the level stays open.
+## Spike 6003-001: views by block, dropped (2026-12-13)
+
+Level: does handing out whole colour blocks of viewers to whichever tick
+thread is free (`--views-by-block 1`) cut GA's CPU? The Fly profile at 6,000
+players had the tick threads 2.4x apart. Probe run 49168668284: base and
+candidate on the same runner, 6,000 players, the gate's 8 crowd-class seeds.
+Winner rule: the paired standard error, a tie to the simpler build.
+
+Result: a tie. Cores per 1,000 players changed by -0.0025 on average (seeds
+from -10.4% to +9.5%), tick wall time by +0.14 ms; both far inside the
+rule's noise. No null or planted lane ran, so the resolution is unknown.
+Dropped: the flag and its branch in `each_viewer`; `--view-chunk`,
+`--block-cost` and `--tree-leaf` stay, off by default.
+
+Also seen: 3 of the 8 seeds (1, 3, 6) fail the 6,000-player hold on both
+sides (tick p99 783 to 2,001 ms) and seed 28 is void, so 6,000 on this
+runner passes only on some crowd situations.
 
 ## Tick inventory: the steps pre-registered as levels (2026-12-13)
 
