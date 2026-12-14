@@ -114,6 +114,8 @@ bounded well under the tick; a leader-style write of only changed rows. Measured
 today's memory visibility. This is the step that makes Garrison an FDB layer rather than a server that journals to
 FDB, and the precondition for step 10's multiple processes.
 
+Timeouts are tunable (operator, 2026-12-13): the commit (`commit_timeout_ms`, 40 ms), the FDB budget (`--fdb-budget-ms`, 20 ms) and the AOI read (`world_read_ms`) may be tightened so an FDB op that misses the tick fails fast (a miss; the viewer keeps last tick's view) rather than eating the 50 ms tick. A tick's total FDB blocking stays under the tick.
+
 ### 10a: the world from FDB, measured first (2026-12-13)
 
 Before the ports are split, the one unknown the pre-registration names: what it costs a process to read the world
