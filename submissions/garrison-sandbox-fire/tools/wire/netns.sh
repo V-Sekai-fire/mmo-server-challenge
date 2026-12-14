@@ -11,7 +11,7 @@ pin_irqs() {
 	local pci; pci=$(readlink -f "/sys/class/net/$NIC/device" | grep -oE '0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]' | tail -1)
 	[ -n "$pci" ] || { echo "no PCI device for $NIC; interrupts left as they are"; return; }
 	systemctl stop irqbalance 2>/dev/null || true
-	for i in $(ls "/sys/bus/pci/devices/$pci/msi_irqs" 2>/dev/null); do echo "$BOT_CPUS" >"/proc/irq/$i/smp_affinity_list" 2>/dev/null || true; done
+	for i in $(ls "/sys/bus/pci/devices/$pci/msi_irqs" 2>/dev/null); do if [ -e "/proc/irq/$i" ]; then echo "$BOT_CPUS" >"/proc/irq/$i/smp_affinity_list"; fi; done # unused vectors have none
 	echo "$NIC on $pci: interrupts $(ls "/sys/bus/pci/devices/$pci/msi_irqs" | tr '\n' ' ')-> CPUs $BOT_CPUS (irqbalance stopped)"
 }
 case ${1:-} in
