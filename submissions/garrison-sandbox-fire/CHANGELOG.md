@@ -7,6 +7,17 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Tick level 1, part 2: the loopback baseline for the wire (2026-12-13)
+
+Level 1's second rule is that the bots' receive no longer runs inside the server's send. Measured on loopback, the
+"before": main at 3803d78 through `run.sh` (CPUs 0-3,8-11, port 7400), 200 held bots on 4-7,12-15 (PASS: jitter
+p95 11 ms, input p95 50 ms), BPF on `__udp_enqueue_schedule_skb` for 20 s: 80,040 of 88,621 datagrams queued into
+receiving sockets (90.3%) were queued by the server's own threads (`tick-1..3`, `garrison-server`), on the path
+`ip_local_deliver_finish` → `__udp4_lib_rcv` → `udp_queue_rcv_one_skb`; the bots' own threads queued 8,469 (the
+server's receive of their input). Over the wire that share should fall to about 0. Not measured: the wire (the
+units in `tools/wire/` need root to install and the namespace's NIC; the bots now run the `tide-bot` built in the
+`harness` devshell).
+
 ## The gate restored: spike 6003-001's flush, bisected and removed (2026-12-13)
 
 Bisect from ea9cee2 (CONFORMANT) to 29ce4db (not), each commit built and run in its own devshell (realised from
