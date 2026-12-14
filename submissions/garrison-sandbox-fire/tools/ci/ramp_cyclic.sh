@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The official ramp, run cyclically: ramp to a ceiling, wait a period, ramp again, for --cycles cycles (0 = forever).
 # The marginal band (docs/challenge-inventory.md: 9,000 passes, 9,500 flips between runs) shows as the score bouncing
-# across cycles, so a soak over many cycles pins where the entry is solid, not one lucky or unlucky ramp. The server
+# across cycles, so a soak over many cycles pins where the entry is solid, not one lucky or unlucky ramp. Pass --half 0
+# so a cycle never drops below a failing step (it ramps up only, never cycling down). The server
 # and tide-bot are the frozen harness; this only drives `tide-bot --mode ramp` and summarises its JSON scores.
 #   ramp_cyclic.sh <tide-bot> [opts]
 #     --host H (127.0.0.1) --port P (7400) --ports N (16) --seed S (42) --terrain F (terrain.txt)
