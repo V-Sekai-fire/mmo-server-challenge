@@ -97,6 +97,7 @@ class FdbLayer {
 	// version. false: FDB would not answer, even after retries.
 	bool read_block(uint32_t b, std::string &out);
 	// Read every block's rows back (the whole world) at a fresh read version. false: FDB would not answer.
+	int64_t world_read_ms = 10; // step 10a: a one-shot read bounded well under the 40 ms a tick may block; over it, the read fails (a miss), never eating more than its budget
 	bool read_world(std::string &out);
 
   private:

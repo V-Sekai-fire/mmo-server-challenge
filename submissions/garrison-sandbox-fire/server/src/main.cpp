@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
 	w.plant_split_ = (uint32_t)atoi(arg(argc, argv, "--plant-split", "0")); // tools/gold planted defect
 	w.plant_unflushed_ = atoi(arg(argc, argv, "--plant-unflushed", "0")) != 0; // tools/lanes planted defect
 	w.world_from_fdb_ = atoi(arg(argc, argv, "--world-from-fdb", "0")) != 0; // step 10a: the world from FDB
+	if (const char *ms = arg(argc, argv, "--world-read-ms", nullptr); ms && *ms) fdb.world_read_ms = atoi(ms); // bounded under 40 ms
 	if (const char *g = arg(argc, argv, "--spawn-gather", nullptr); g && *g) // stress: --spawn-gather X,Y
 		w.spawn_gather_ = sscanf(g, "%lf,%lf", &w.gather_x_, &w.gather_y_) == 2;
 	w.frames_wait_ = atoi(arg(argc, argv, "--frames-wait", "1")) != 0;

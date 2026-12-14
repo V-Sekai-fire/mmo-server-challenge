@@ -361,9 +361,9 @@ bool FdbLayer::read_world( std::string &out) {
 	std::string lo = tuple_key("block"), hi = lo + '\xff'; // the whole block subspace
 	FDBTransaction *tr;
 	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
-	set_timeout(tr, 5000);
+	set_timeout(tr, world_read_ms); // bounded: under the 40 ms tick, so a slow read fails instead of eating it
 	bool ok = false;
-	for (int attempt = 0; attempt < 20; attempt++) {
+	for (int attempt = 0; attempt < 1; attempt++) { // one shot: a read that misses its budget is a miss, not a retry that eats more ticks
 		out.clear();
 		std::string beg = lo;
 		fdb_error_t e = 0;
