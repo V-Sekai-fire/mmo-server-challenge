@@ -1,5 +1,5 @@
 # Held tide-bots inside network namespace gbots, as setup: systemd joins the namespace, then drops to the user.
-# tide-bot is the one built in the harness devshell (nix develop .#harness, cargo build --release -p tide-bot). The bots run on 4-7,12-15 (profile_hold.sh BOT_CPUS); the server on 0-3,8-11. The instance is the player count: garrison-wire-bots@5048; they hold SECS seconds (90), then print the verdict. The server runs on the host (enp6s0, PORT 7400).
+# tools/wire/bots.sh runs the harness devshell's tide-bot (systemd may exec bash, not a binary on /mnt). The bots run on 4-7,12-15 (profile_hold.sh BOT_CPUS); the server on 0-3,8-11. The instance is the player count: garrison-wire-bots@5048; they hold SECS seconds (90), then print the verdict. The server runs on the host (enp6s0, PORT 7400).
 [Unit]
 Description=Garrison wire: %i held tide-bots in netns gbots against 192.168.1.230:7400
 Requires=garrison-wire-netns.service
@@ -12,4 +12,4 @@ User=setup
 AllowedCPUs=4-7,12-15
 NetworkNamespacePath=/run/netns/gbots
 WorkingDirectory=/mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire
-ExecStart=/mnt/fire/3-interactor/mmo-server-challenge/target/release/tide-bot --host 192.168.1.230 --port 7400 --seed 42 --transport udp --terrain terrain.txt --mode hold --count %i --secs ${SECS}
+ExecStart=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/tools/wire/bots.sh %i ${SECS}
