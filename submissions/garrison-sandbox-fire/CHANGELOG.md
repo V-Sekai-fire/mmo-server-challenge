@@ -7,6 +7,22 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## The gate restored: spike 6003-001's flush, bisected and removed (2026-12-13)
+
+Bisect from ea9cee2 (CONFORMANT) to 29ce4db (not), each commit built and run in its own devshell (realised from
+Cachix, one per flake.nix and flake.lock pair), in a private network namespace (loopback only, as the box), the
+challenge's check judging, `tide-bot` built in the new `harness` devshell: f709133 CONFORMANT (missed 0.00%,
+jitter p95 12 ms), 2cde24e NOT CONFORMANT (8.31%, 52 ms). The parked spike's flags were off, but its `each_viewer`
+refactor stayed in the default path, and its `send_views` flushed each thread's send queue by the running thread's
+index over a `parallel_for` that hands items out dynamically: a thread could take several items and another none,
+so that queue's datagrams left a tick late. The desk's netfilter and the colocated fdbservers were ruled out first
+(an empty namespace and the pre-colocation `run.sh` both still failed; BPF: the box's CPUs 97% idle, worst run-queue
+wait 3.8 ms). With the spike's code removed, main is **CONFORMANT** at 200 players (missed 0.00%, jitter p95 12
+ms, input p95 51 ms). FDB's client buggify could not see this: the bug was in the layer's own scheduling. The layer
+now has its own BUGGIFY (`buggify.hpp`, a late-waking tick worker) and an invariant every lane checks (`unflushed`
+0: every tick's datagrams leave in that tick), with a planted lane that must trip it (measured: 0 clean, 162,811
+planted). The tick levels can be judged again; level 1's wire run still waits for the root step.
+
 ## The gate every tick level needs: not conformant at 200 players (2026-12-13)
 
 Every level of `docs/tick-frontier.md` counts as a success only if conformance still passes 25 of 25. Measured on
