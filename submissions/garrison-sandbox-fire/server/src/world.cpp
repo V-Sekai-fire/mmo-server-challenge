@@ -1101,9 +1101,14 @@ void World::send_views() {
 			sc.bytes += udp_.send_tick(sc.tx, players_[v]->sess, view.events, bchunks, view.out, view.unrel, tick);
 			view.events.clear(), view.out.clear(), view.unrel.clear();
 		}
-		udp_.flush(sc.tx);
+		if (!(plant_unflushed_ && th == 1)) udp_.flush(sc.tx); // planted defect (tools/lanes: unflushed)
 	});
-	for (auto &sc : scratch_) bytes += sc.bytes, sc.bytes = 0;
+	// Invariant: a tick's datagrams all leave in that tick. A queue still holding any is counted, and every lane
+	// requires 0 (a late TICK_END is a missed tick to the bots; spike 6003-001's flush by thread index did this).
+	for (auto &sc : scratch_) {
+		bytes += sc.bytes, sc.bytes = 0;
+		for (auto &q : sc.tx.queues) unflushed += q.size();
+	}
 }
 
 static void patch_count(Buf &out, size_t at, uint16_t n) { std::memcpy(&out[at + 7], &n, 2); }

@@ -72,7 +72,7 @@ class World : public NetHandler {
 	uint64_t bytes = 0;
 	int colours = 1, blocks_used = 0;
 	int audit_ = 0; // read the blocks back every audit_ ticks (0 = off)
-	uint64_t audited = 0, audit_mismatch = 0, audit_unread = 0, skipped_ticks = 0;
+	uint64_t audited = 0, audit_mismatch = 0, audit_unread = 0, skipped_ticks = 0, unflushed = 0;
 	uint32_t plant_slow_ = 0; // planted lane: N hash rounds a live player a tick, serial (probe calibration)
 	volatile uint64_t plant_sink_ = 0;
 	bool plant_dup_ = false; // planted lane: each block's first player written twice at one tick, one byte apart
@@ -82,6 +82,7 @@ class World : public NetHandler {
 	// Planted defect for the gold check (tools/gold): 1 in N player pairs never
 	// see each other, the same pairs both ways. 0: off.
 	uint32_t plant_split_ = 0;
+	bool plant_unflushed_ = false; // planted defect: one tick thread never flushes its send queue (tools/lanes)
 	bool split_pair(uint32_t a, uint32_t b) const {
 		uint64_t lo = a < b ? a : b, hi = a < b ? b : a, z = (lo << 32 | hi) * 0x9E3779B97F4A7C15ull;
 		return (z >> 33) % plant_split_ == 0;
