@@ -7,6 +7,18 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## BPF study: the desk overcharges the server by about a third (2026-12-13)
+
+`tools/ci/sendmmsg_split.sh` splits the server's samples: the time inside `sendmmsg` into the real send, the bots'
+receive (a loopback artifact, on the box the bots are a second machine) and the desk's firewall (the box loads no
+conntrack), and the rest as the tick's own work. At 6,000 ramp players (fanout 16.6 ms the tick, sim 6.2 ms, worst
+54.7 ms, 3 late), the box's 8 vCPUs were 59% idle, so the entry is fanout/tail-bound, not CPU-bound. Of the server's
+samples: inside `sendmmsg` 55% (firewall 14.1%, bots' receive 22.3%, real send 18.7%), the tick's own work 45%. So
+the desk charges the server about 36% it would not pay on the box, and its real cost is about 64% of the measured.
+The tick's own hot leaves are spread thin: `TickPool::work` and `parallel_for` (the spin, level 2's target, about
+3%), `send_tick` and `emit_view` (the pack and send), `was_within` and `build_view_node` (visibility), and an
+`introsort` in the grid. A level reads these real buckets, not the raw total.
+
 ## The ramp's gate: just under impossible for the design we have (2026-12-13)
 
 The ramp (CI `conformance.yml`, `tools/fly/box.sh`) now stops at 9,500 and passes at `PAR` 9,000, just under our
