@@ -113,6 +113,7 @@ int main(int argc, char **argv) {
 	w.plant_slow_ = (uint32_t)atoi(arg(argc, argv, "--plant-slow", "0"));
 	w.plant_split_ = (uint32_t)atoi(arg(argc, argv, "--plant-split", "0")); // tools/gold planted defect
 	w.plant_unflushed_ = atoi(arg(argc, argv, "--plant-unflushed", "0")) != 0; // tools/lanes planted defect
+	w.world_from_fdb_ = atoi(arg(argc, argv, "--world-from-fdb", "0")) != 0; // step 10a: the world from FDB
 	if (const char *g = arg(argc, argv, "--spawn-gather", nullptr); g && *g) // stress: --spawn-gather X,Y
 		w.spawn_gather_ = sscanf(g, "%lf,%lf", &w.gather_x_, &w.gather_y_) == 2;
 	w.frames_wait_ = atoi(arg(argc, argv, "--frames-wait", "1")) != 0;
@@ -154,12 +155,12 @@ int main(int argc, char **argv) {
 			last_recs = recs, last_out = out_b;
 			fprintf(stderr,
 			        "tick %u | online %zu | avg sim %.2fms fdb %.2fms fanout %.2fms | worst %.2fms | late %llu | out %.1f MB/s records %.0f/s (%.1f%% of bytes) dgrams %.0f/s (%.1f other B each) "
-			        "| fdb commits %llu failed %llu rows %llu colour-conflicts %llu retries %llu gave-up %llu timeouts %llu injected %llu audit %llu/%llu bad unread %llu lost %llu stale %llu split %llu skipped %llu unflushed %llu crossings %llu kept %llu released %llu | blocks %d colours %d | conns +%llu -%llu slow-kicks %llu tx-drops %llu\n",
+			        "| fdb commits %llu failed %llu rows %llu colour-conflicts %llu retries %llu gave-up %llu timeouts %llu injected %llu audit %llu/%llu bad unread %llu lost %llu stale %llu split %llu skipped %llu unflushed %llu world-read %.2fms miss %llu crossings %llu kept %llu released %llu | blocks %d colours %d | conns +%llu -%llu slow-kicks %llu tx-drops %llu\n",
 			        w.tick, w.online, w.sim_ms / n, w.fdb_ms / n, w.fan_ms / n, worst, (unsigned long long)late,
 			        (double)w.bytes / secs / 1e6, recs_s, rec_share, dg_s, other_b, (unsigned long long)fdb.commits.load(), (unsigned long long)fdb.failures.load(),
 			        (unsigned long long)fdb.rows.load(), (unsigned long long)fdb.colour_conflicts.load(), (unsigned long long)fdb.retries.load(),
 			        (unsigned long long)fdb.gave_up.load(), (unsigned long long)fdb.timeouts.load(), (unsigned long long)fdb.injected.load(), (unsigned long long)w.audit_mismatch,
-			        (unsigned long long)w.audited, (unsigned long long)w.audit_unread, (unsigned long long)w.audit_lost, (unsigned long long)w.audit_stale, (unsigned long long)w.audit_split, (unsigned long long)w.skipped_ticks, (unsigned long long)w.unflushed, (unsigned long long)w.crossings, (unsigned long long)w.kept, (unsigned long long)w.released, w.blocks_used, w.colours,
+			        (unsigned long long)w.audited, (unsigned long long)w.audit_unread, (unsigned long long)w.audit_lost, (unsigned long long)w.audit_stale, (unsigned long long)w.audit_split, (unsigned long long)w.skipped_ticks, (unsigned long long)w.unflushed, w.world_ms / n, (unsigned long long)w.world_miss, (unsigned long long)w.crossings, (unsigned long long)w.kept, (unsigned long long)w.released, w.blocks_used, w.colours,
 			        (unsigned long long)udp.stats.accepted.load(), (unsigned long long)udp.stats.closed.load(),
 			        (unsigned long long)udp.stats.slow_kicks.load(), (unsigned long long)udp.stats.tx_drops.load());
 			w.sim_ms = w.fdb_ms = w.fan_ms = 0;

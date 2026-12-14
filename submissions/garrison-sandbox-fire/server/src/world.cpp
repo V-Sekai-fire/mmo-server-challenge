@@ -1611,6 +1611,37 @@ void World::step() {
 			if (have < want || (have == want && it->second != home_rec_[i])) audit_stale++;
 		}
 	}
+	if (world_from_fdb_ && shown) {
+		// Step 10a: read the whole world back from FDB and check it against memory. With one process every alive
+		// player's newest FDB row must match its slot (position, state); a mismatch is a bug in the read or decode.
+		// This times the read a process would do to source the world from FDB instead of memory.
+		auto tw = std::chrono::steady_clock::now();
+		std::string w;
+		if (fdb_.read_world(w)) {
+			std::unordered_map<uint32_t, std::pair<uint32_t, const uint8_t *>> newest; // id -> (write-tick, 40-byte row)
+			for (size_t o = 0; o + 40 <= w.size(); o += 40) {
+				uint32_t id, wt;
+				std::memcpy(&id, &w[o], 4), std::memcpy(&wt, &w[o + 4], 4);
+				auto it = newest.find(id);
+				if (it == newest.end() || wt >= it->second.first) newest[id] = {wt, (const uint8_t *)&w[o]};
+			}
+			std::unordered_map<uint32_t, size_t> slot;
+			for (size_t i = 0; i < alive_.size(); i++)
+				if (alive_[i]) slot[ids_[i]] = i;
+			for (auto &[id, r] : newest) {
+				auto si = slot.find(id);
+				if (si == slot.end()) continue; // a departed player's last row may linger a tick
+				const uint8_t *row = r.second + 8; // the 32-byte Row: x at +0, y at +4, state at +9
+				float fx, fy;
+				std::memcpy(&fx, row + 0, 4), std::memcpy(&fy, row + 4, 4);
+				size_t i = si->second;
+				if (fx != xs_[i] || fy != ys_[i] || row[9] != states_[i]) world_miss++;
+			}
+		} else {
+			world_miss++;
+		}
+		world_ms += ms_since(tw);
+	}
 	if (!shown) {
 		skipped_ticks++;
 		for (size_t v : live_) {

@@ -353,3 +353,43 @@ bool FdbLayer::read_block(uint32_t b, std::string &out) {
 	fdb_transaction_destroy(tr);
 	return ok;
 }
+
+bool FdbLayer::read_world( std::string &out) {
+	// Retried through on_error like any FDB reader: under buggify the read
+	// itself fails (proxy memory limit, timeouts), and an unread block must
+	// not count as a mismatch. false: still unreadable after the retries.
+	std::string lo = tuple_key("block"), hi = lo + '\xff'; // the whole block subspace
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
+	set_timeout(tr, 5000);
+	bool ok = false;
+	for (int attempt = 0; attempt < 20; attempt++) {
+		out.clear();
+		std::string beg = lo;
+		fdb_error_t e = 0;
+		for (int more = 1, iter = 1; more && !e;) {
+			FDBFuture *f = fdb_transaction_get_range(tr, (const uint8_t *)beg.data(), (int)beg.size(), 0, 1, (const uint8_t *)hi.data(),
+			                                         (int)hi.size(), 0, 1, 0, 0, FDB_STREAMING_MODE_WANT_ALL, iter++, 0, 0);
+			wait(f);
+			const FDBKeyValue *kv;
+			int n = 0;
+			e = fdb_future_get_keyvalue_array(f, &kv, &n, &more);
+			if (!e) {
+				for (int i = 0; i < n; i++) out.append((const char *)kv[i].value, kv[i].value_length);
+				if (n > 0) beg.assign((const char *)kv[n - 1].key, kv[n - 1].key_length), beg += '\0';
+			}
+			fdb_future_destroy(f);
+		}
+		if (!e) {
+			ok = true;
+			break;
+		}
+		FDBFuture *r = fdb_transaction_on_error(tr, e);
+		wait(r);
+		fdb_error_t e2 = fdb_future_get_error(r);
+		fdb_future_destroy(r);
+		if (e2) break;
+	}
+	fdb_transaction_destroy(tr);
+	return ok;
+}

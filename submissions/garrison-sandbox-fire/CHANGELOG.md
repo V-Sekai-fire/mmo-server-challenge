@@ -7,6 +7,18 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## Step 10a: the world from FDB costs a tick's latency (2026-12-13)
+
+The layer by processes (step 10) needs each process to read the rest of the world from FDB each tick. `--world-from-fdb`
+reads the whole ("tidepool", "block", *) range back after the commit and checks every row against memory. Measured in
+an empty namespace, `run.sh` on CPUs 0-3,8-11, the conformance check (200 players, 120 s, the flag on): CONFORMANT, 25
+of 25, and `world-read 39.6 ms` a tick, miss 11 (of about 480,000 row checks: crossing players, whose authoritative
+row stays at the home until the destination commits, not a decode bug). The cost is FDB read-transaction latency, one
+blocking `get_range`, so it is about 40 ms whatever the player count, most of the 50 ms budget. The lesson for step
+10: a process cannot read the world synchronously inside its tick; it must read last tick's committed world while this
+tick is built (the layer already hides commit latency this way with `--frames-wait 0`), or read its neighbours' rows
+from a cache FDB pushes. Default (flag off) is untouched.
+
 ## Tick level 1: the wire abandoned; the loopback baseline at 5,048 (2026-12-13)
 
 The wire (the bots on a USB NIC, by a network namespace, then rootful quadlets on macvlans) never held 5,048:

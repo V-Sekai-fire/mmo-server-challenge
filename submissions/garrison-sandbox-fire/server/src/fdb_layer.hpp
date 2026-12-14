@@ -96,6 +96,8 @@ class FdbLayer {
 	// Read a block's rows back (all its chunks, in order) at a fresh read
 	// version. false: FDB would not answer, even after retries.
 	bool read_block(uint32_t b, std::string &out);
+	// Read every block's rows back (the whole world) at a fresh read version. false: FDB would not answer.
+	bool read_world(std::string &out);
 
   private:
 	FDB_database *db_ = nullptr;

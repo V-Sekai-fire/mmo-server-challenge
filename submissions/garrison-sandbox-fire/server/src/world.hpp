@@ -83,6 +83,9 @@ class World : public NetHandler {
 	// see each other, the same pairs both ways. 0: off.
 	uint32_t plant_split_ = 0;
 	bool plant_unflushed_ = false; // planted defect: one tick thread never flushes its send queue (tools/lanes)
+	bool world_from_fdb_ = false; // step 10a: read the whole world back from FDB each tick and check it against memory
+	double world_ms = 0; // ms a tick spent reading the world from FDB
+	uint64_t world_miss = 0; // rows from FDB that did not match memory (must be 0 with one process)
 	bool split_pair(uint32_t a, uint32_t b) const {
 		uint64_t lo = a < b ? a : b, hi = a < b ? b : a, z = (lo << 32 | hi) * 0x9E3779B97F4A7C15ull;
 		return (z >> 33) % plant_split_ == 0;

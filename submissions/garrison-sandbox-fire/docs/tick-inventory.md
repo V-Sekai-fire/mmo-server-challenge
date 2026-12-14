@@ -102,7 +102,7 @@ Before the ports are split, the one unknown the pre-registration names: what it 
 from FDB each tick instead of from memory. A flag `--world-from-fdb` reads the whole ("tidepool", "block", *) range
 back after the tick's commit, decodes each 40-byte row (id, write-tick, then the 32-byte Row whose x,y are at
 offsets 8 and 12), and checks it against memory (`xs_`/`ys_`/`states_`): with one process every row must match, so a
-mismatch is a bug in the read or the decode. The tick line gains `world-read Xms miss N`. Default (flag off):
+mismatch is a crossing player (its authoritative row stays at its home until the destination commits) or a bug in the read. The tick line gains `world-read Xms miss N`. Default (flag off):
 untouched, so conformance and every other level are unchanged. Success: the flag on, 5,048 held bots, conformance
 25 of 25, miss 0, and the read's cost recorded (it sets whether the design can read the world inside a 50 ms tick,
 or must read last tick's world while this one is built).
