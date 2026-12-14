@@ -58,14 +58,22 @@ for i in "${!FDB_CPUS[@]}"; do
 done
 SRV_PIN=(); [ "${#SRV_CPUS[@]}" -gt 0 ] && SRV_PIN=(taskset -c "$(IFS=,; echo "${SRV_CPUS[*]}")")
 SRV_PID=
+SRV_PIDS=()
 cleanup() {
-	[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null
+	[ -n "$SRV_PID" ] && kill "$SRV_PID" "${SRV_PIDS[@]:-}" 2>/dev/null
 	kill "${FDB_PIDS[@]}" 2>/dev/null
 	wait 2>/dev/null
 	rm -rf "$D"
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM
+# The shared-nothing split (GARRISON_NPROC>1) runs several game-server processes against one cluster: give it more
+# commit and GRV proxies so their simultaneous commits do not queue behind one proxy (fdb-benchmark).
+if [ "${GARRISON_NPROC:-1}" -gt 1 ]; then
+	FDB_COMMIT_PROXIES="${FDB_COMMIT_PROXIES:-$(( GARRISON_NPROC > 4 ? 4 : GARRISON_NPROC ))}"
+	FDB_GRV_PROXIES="${FDB_GRV_PROXIES:-2}"
+	FDB_RESOLVERS="${FDB_RESOLVERS:-1}"
+fi
 FDB_CFG="configure new single ssd-rocksdb-v1"
 [ -n "${FDB_COMMIT_PROXIES:-}" ] && FDB_CFG="$FDB_CFG commit_proxies=$FDB_COMMIT_PROXIES"
 [ -n "${FDB_GRV_PROXIES:-}" ] && FDB_CFG="$FDB_CFG grv_proxies=$FDB_GRV_PROXIES"
@@ -80,6 +88,24 @@ cd "$HERE"
 # shellcheck disable=SC2086
 # GARRISON_FLAGS come first: the server takes a flag's first occurrence, so they override the defaults after them.
 # shellcheck disable=SC2086
-"${SRV_PIN[@]}" build/garrison-server ${GARRISON_FLAGS:-} --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 --history-vis 3 &
-SRV_PID=$!
-wait "$SRV_PID"
+# GARRISON_NPROC: the shared-nothing split (tick-inventory #30). 1 (default): one process, the history-vis path, exactly
+# as the official run; N>1: N game-server processes, one a slice of the 16 ports, each its own FDB client, the world
+# shared through FDB and the tick agreed through an FDB barrier (per-pair visibility, ghosts).
+NPROC="${GARRISON_NPROC:-1}"
+if [ "$NPROC" -le 1 ]; then
+	# shellcheck disable=SC2086
+	"${SRV_PIN[@]}" build/garrison-server ${GARRISON_FLAGS:-} --port "$PORT" --terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 --history-vis 3 &
+	SRV_PID=$!
+	wait "$SRV_PID"
+else
+	ncpu="${#SRV_CPUS[@]}"
+	for i in $(seq 0 $((NPROC - 1))); do
+		pin=(); [ "$ncpu" -gt 0 ] && pin=(taskset -c "${SRV_CPUS[$((i % ncpu))]}")
+		# shellcheck disable=SC2086
+		"${pin[@]}" build/garrison-server ${GARRISON_FLAGS:-} --port "$PORT" --ports 16 --proc "$i" --nproc "$NPROC" \
+			--terrain terrain.txt --data data --cluster "$CF" --t0 "$T0" --frames-wait 0 --fdb-budget-ms 20 --history-vis 0 &
+		SRV_PIDS+=($!)
+	done
+	SRV_PID="${SRV_PIDS[0]}"
+	wait -n "${SRV_PIDS[@]}" 2>/dev/null || wait "${SRV_PIDS[@]}"
+fi

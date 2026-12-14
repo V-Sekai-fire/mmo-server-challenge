@@ -5,6 +5,7 @@
 #define restrict __restrict
 extern "C" {
 #include "scan_run_gen.h"
+#include "row_gen.h"
 }
 #undef restrict
 #include <algorithm>
@@ -140,6 +141,7 @@ placed:
 	p.best_wh.assign(game().species.size(), 0);
 	players_[slot] = std::move(p);
 	conn_slot_[s->conn] = slot;
+	owned_ids_.insert(id);
 	online++;
 	Buf &ev = views_[slot].events;
 	size_t a = begin(ev, op::S_WELCOME);
@@ -156,6 +158,8 @@ void World::remove_player(size_t slot) {
 	if (players_[slot]) conn_slot_.erase(players_[slot]->sess->conn);
 	players_[slot].reset();
 	gone_.push_back(ids_[slot]);
+	prow_gone_.push_back(ids_[slot]);
+	owned_ids_.erase(ids_[slot]);
 	if (history_vis_ == 3) vgone_.push_back({(uint32_t)slot, ids_[slot], tick});
 	alive_[slot] = false;
 	home_[slot] = -1; // its home block drops it at its next commit
@@ -718,7 +722,9 @@ void World::encode_and_grid() {
 	// so the result is exactly the keys' full order. Each thread counts and scatters its own slice; the only
 	// sequential step is the 256-by-threads prefix sum.
 	radix_sort_morton(keys_, sort_seq_);
-	keys_.resize(online);
+	size_t na = 0;
+	for (size_t i = 0; i < alive_.size(); i++) na += alive_[i] ? 1 : 0; // owned + ghosts
+	keys_.resize(na);
 	size_t m = keys_.size();
 	items_.resize(m), px_.resize(m), py_.resize(m), gid_.resize(m), fl_.resize(m);
 	qx_.resize(m), qy_.resize(m), due_.resize(m), srec_.resize(m);
@@ -765,7 +771,7 @@ void World::colour_blocks() {
 	bkeys_.resize(n);
 	pool_.parallel_for(n, [&](size_t lo, size_t hi, int) {
 		for (size_t i = lo; i < hi; i++) {
-			if (!alive_[i]) {
+			if (!alive_[i] || !players_[i]) { // ghosts are never written by us: they belong to another process
 				bkeys_[i] = UINT64_MAX;
 				continue;
 			}
@@ -900,9 +906,9 @@ void World::run_block(size_t b) {
 	}
 	// the block's rows as one value, and its cells as one conflict range
 	if (audit_) last_packed_[b] = packed; // what this tick wrote, for the audit
-	t.set_block((uint32_t)b, std::move(packed)); // an empty block is written empty: nothing stale stays in it
+	t.set_block((uint32_t)(proc_ * BLOCK_STRIDE + b), std::move(packed)); // namespaced: another process never shares our block ids
 	if (block_start_[b] < block_start_[b + 1])
-		t.guard_cells((uint32_t)(bkeys_[block_start_[b]] >> 32), (uint32_t)(bkeys_[block_start_[b + 1] - 1] >> 32));
+		t.guard_cells(proc_, (uint32_t)(bkeys_[block_start_[b]] >> 32), (uint32_t)(bkeys_[block_start_[b + 1] - 1] >> 32));
 	if (plant_) {
 		uint8_t one = 1;
 		t.set_tick(&one, 1); // every block writes the same row: a colouring FDB must refuse
@@ -921,13 +927,13 @@ void World::commit_start() {
 	colour_blocks();
 	BlockTxn &w = txns_[(size_t)blocks_total_];
 	for (uint32_t id : gone_) w.clear_name(id);
-	w.clear_blocks_from((uint32_t)blocks_total_); // blocks no player is in or homed by
+	w.clear_block_range((uint32_t)(proc_ * BLOCK_STRIDE + blocks_total_), (uint32_t)((proc_ + 1) * BLOCK_STRIDE)); // only our own stale blocks
 	gone_.clear();
 	uint8_t t[20];
 	std::memcpy(t, &tick, 4);
 	std::memcpy(t + 4, &big_.x, 8);
 	std::memcpy(t + 12, &big_.y, 8);
-	w.set_tick(t, sizeof t);
+	if (proc_ == 0) w.set_tick(t, sizeof t); // one writer for the shared tick row
 	if (plant_) w.clear(); // the planted lane's shared row is the blocks' own
 	if (!w.empty()) fdb_.start(w, -1);
 	in_flight_.clear();
@@ -1049,10 +1055,12 @@ void World::build_views() {
 	}
 	pool_.parallel_for(live_.size(), [&](size_t lo, size_t hi, int th) {
 		Scratch &sc = scratch_[(size_t)th];
-		for (size_t k = lo; k < hi; k++)
+		for (size_t k = lo; k < hi; k++) {
+			if (!players_[live_[k]]) continue; // a ghost is seen, never a viewer
 			if (history_vis_ == 3) build_view_node(live_[k], sc);
 			else if (history_vis_) build_view_history(live_[k], sc);
 			else build_view(live_[k], sc);
+		}
 	});
 }
 
@@ -1097,6 +1105,7 @@ void World::send_views() {
 		Scratch &sc = scratch_[(size_t)th];
 		for (size_t k = lo; k < hi; k++) {
 			size_t v = live_[k];
+			if (!players_[v]) continue; // ghosts have no session
 			View &view = views_[v];
 			sc.bytes += udp_.send_tick(sc.tx, players_[v]->sess, view.events, bchunks, view.out, view.unrel, tick);
 			view.events.clear(), view.out.clear(), view.unrel.clear();
@@ -1542,6 +1551,7 @@ void World::emit_view(size_t v, Scratch &sc) {
 }
 
 void World::step() {
+	if (nproc_ > 1) { step_mp(); return; }
 	if (plant_slow_) { // planted lane (CHANGELOG round 2): a per-player cost the probe must see
 		uint64_t h = tick;
 		for (size_t v : live_)
@@ -1662,4 +1672,146 @@ void World::step() {
 	tick++;
 	fan_ms += ms_since(t2);
 	(void)t0;
+}
+
+// The multi-process tick (tick-inventory #30). Each process simulates and commits only its own players, agrees the
+// tick boundary with the others through an FDB barrier marker, then reads the union world back from FDB and
+// materialises the other processes' players as read-only ghosts. From there the engine is unchanged: the grid, the
+// MicroC scan and the fan-out run over our players and the ghosts alike; only our players are viewers.
+void World::step_mp() {
+	sweep_pending();
+	commit_start();            // our blocks (ghosts excluded) + the world txn carrying our barrier marker
+	auto tf = std::chrono::steady_clock::now();
+	bool ok = commit_finish(); // our tick's rows, and bar = tick, are durable
+	fdb_ms += ms_since(tf);
+	simulate();                // hotspot, frenzy and fishing events for our players (positions already moved in run_block)
+	// Publish our live players' current rows and the barrier marker in one ungated transaction, so a peer that sees
+	// bar = tick always reads this tick's rows (never a stale one left by a gated or cancelled braid commit).
+	prow_rows_.clear();
+	for (size_t i = 0; i < alive_.size(); i++)
+		if (alive_[i] && players_[i]) prow_rows_.push_back({ids_[i], pend_rec_[i].data()});
+	fdb_.commit_prows(proc_, tick, prow_rows_, prow_gone_);
+	prow_gone_.clear();
+	// Two-phase barrier so every process reads the same tick. Phase 1: wait until all have published this tick, so
+	// the union read sees it whole and no later tick exists yet (no process publishes tick+1 until phase 2 clears).
+	int64_t end = Udp::now_ns() + 45'000'000LL; // the tick's slack; a stalled peer must not hang the others forever
+	while (fdb_.read_bar_min("bar", nproc_) < tick) {
+		if (Udp::now_ns() >= end) { bar_misses++; break; }
+		std::this_thread::sleep_for(std::chrono::microseconds(50));
+	}
+	read_union();              // the other processes' players, as ghosts
+	// Phase 2: mark this tick read and wait for all, so no process races ahead and commits tick+1 into a peer's read.
+	fdb_.set_read_bar(proc_, tick);
+	end = Udp::now_ns() + 45'000'000LL;
+	while (fdb_.read_bar_min("rbar", nproc_) < tick) {
+		if (Udp::now_ns() >= end) { bar_misses++; break; }
+		std::this_thread::sleep_for(std::chrono::microseconds(50));
+	}
+	auto ts = std::chrono::steady_clock::now();
+	encode_and_grid();         // the grid over our players and the ghosts
+	build_views();             // only our players are viewers
+	sim_ms += ms_since(ts);
+	bool shown = ok || !frames_wait_;
+	if (!shown) {
+		skipped_ticks++;
+		for (size_t v : live_) {
+			if (!players_[v]) continue;
+			View &view = views_[v];
+			std::swap(view.vis, view.vis_new);
+			view.out.clear(), view.unrel.clear();
+		}
+		udp_.tick_flush();
+		tick++;
+		return;
+	}
+	auto t2 = std::chrono::steady_clock::now();
+	send_views();
+	udp_.tick_flush();
+	std::fill(chat_idx_.begin(), chat_idx_.end(), NONE);
+	chats_.clear();
+	bcast_.clear();
+	tick++;
+	fan_ms += ms_since(t2);
+}
+
+size_t World::alloc_ghost_slot(uint32_t id) {
+	auto it = ghost_slot_.find(id);
+	if (it != ghost_slot_.end()) return it->second;
+	size_t slot;
+	if (!free_.empty()) {
+		slot = free_.back();
+		free_.pop_back();
+	} else {
+		slot = alive_.size();
+		alive_.push_back(false);
+		ids_.push_back(0), xs_.push_back(0), ys_.push_back(0), states_.push_back(0), prev_states_.push_back(0);
+		bob_.push_back({0, 0}), next_event_.push_back(NONE), move_seq_.push_back(0), names_.emplace_back();
+		boat_lv_.push_back(0), layers_.push_back(0), dirs_.push_back({0, 0}), chat_idx_.push_back(NONE);
+		recs_.push_back({}), changed_.push_back(false), players_.emplace_back(), views_.emplace_back();
+		row_new_.push_back(false);
+		home_.push_back(-1), cur_.push_back(-1), home_rec_.push_back({}), pend_rec_.push_back({});
+	}
+	if (ghost_tick_.size() <= slot) ghost_tick_.resize(slot + 1, 0);
+	ghost_slot_[id] = slot;
+	return slot;
+}
+
+void World::read_union() {
+	auto t0 = std::chrono::steady_clock::now();
+	if (ghost_tick_.size() < alive_.size()) ghost_tick_.resize(alive_.size(), 0);
+	std::string buf;
+	if (fdb_.read_prows(buf)) { // the per-player row space: one current row a player, every process's (no braid artifacts)
+		std::unordered_map<uint32_t, const uint8_t *> newest; // the newest copy of each id (crossings/dups may leave two)
+		for (size_t o = 0; o + 40 <= buf.size(); o += 40) {
+			uint32_t id, wt;
+			std::memcpy(&id, &buf[o], 4);
+			std::memcpy(&wt, &buf[o + 4], 4);
+			auto it = newest.find(id);
+			if (it == newest.end()) newest.emplace(id, (const uint8_t *)&buf[o]);
+			else {
+				uint32_t pwt;
+				std::memcpy(&pwt, it->second + 4, 4);
+				if (row_newer(wt, pwt)) it->second = (const uint8_t *)&buf[o]; // proved unsigned write-tick compare
+			}
+		}
+		for (auto &[id, row] : newest) {
+			if (owned_ids_.count(id)) continue; // our own player: our memory is authoritative
+			size_t g = alloc_ghost_slot(id);
+			float x, y;
+			std::memcpy(&x, row + 8, 4);
+			std::memcpy(&y, row + 12, 4);
+			uint32_t w4, mseq, wt;
+			std::memcpy(&wt, row + 4, 4);
+			if (wt != tick) ghost_stale++;
+			std::memcpy(&w4, row + 16, 4);
+			std::memcpy(&mseq, row + 20, 4);
+			uint8_t state = (uint8_t)row_state(w4); // proved byte-1 extract (Row byte 17)
+			alive_[g] = true;
+			ids_[g] = id;
+			xs_[g] = x, ys_[g] = y;
+			states_[g] = prev_states_[g] = state;
+			layers_[g] = row[16], boat_lv_[g] = row[18], move_seq_[g] = mseq;
+			changed_[g] = false;
+			next_event_[g] = NONE;
+			chat_idx_[g] = NONE;
+			bob_[g] = {0, 0};
+			std::memcpy(&recs_[g][0], &id, 4);
+			std::memcpy(&recs_[g][4], &x, 4);
+			std::memcpy(&recs_[g][8], &y, 4);
+			recs_[g][12] = state;
+			ghost_tick_[g] = tick;
+			ghosts++;
+		}
+	}
+	for (auto it = ghost_slot_.begin(); it != ghost_slot_.end();) { // retire ghosts absent from this tick's world
+		size_t g = it->second;
+		if (ghost_tick_[g] != tick) {
+			alive_[g] = false;
+			ids_[g] = 0;
+			next_event_[g] = NONE;
+			free_.push_back(g);
+			it = ghost_slot_.erase(it);
+		} else ++it;
+	}
+	union_ms += ms_since(t0);
 }

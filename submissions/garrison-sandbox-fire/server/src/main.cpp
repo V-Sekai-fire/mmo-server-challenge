@@ -46,6 +46,14 @@ int main(int argc, char **argv) {
 	uint64_t seed = seed_env ? strtoull(seed_env, nullptr, 10) : 1;
 	int port = atoi(arg(argc, argv, "--port", "7000"));
 	int nports = atoi(arg(argc, argv, "--ports", "16"));
+	int proc = atoi(arg(argc, argv, "--proc", "0"));
+	int nproc = atoi(arg(argc, argv, "--nproc", "1"));
+	if (nproc < 1) nproc = 1;
+	int per = nports / nproc;
+	if (per < 1) per = 1;
+	int base = port + proc * per;
+	int count = (proc >= nproc - 1) ? (nports - proc * per) : per;
+	if (count < 1) count = 1;
 	std::string data = arg(argc, argv, "--data", "data");
 	std::string terrain = arg(argc, argv, "--terrain", "terrain.txt");
 	std::string cluster = arg(argc, argv, "--cluster", "");
@@ -68,8 +76,19 @@ int main(int argc, char **argv) {
 	FdbLayer fdb;
 	int buggify = atoi(arg(argc, argv, "--buggify", "0"));
 	buggify::pct = buggify; // the layer's own sections (buggify.hpp), at the same percent as FDB's client buggify
-	if (!fdb.open(cluster, buggify) || !fdb.reset()) {
-		fprintf(stderr, "fdb: cannot open and clear the tidepool subspace\n");
+	if (!fdb.open(cluster, buggify)) {
+		fprintf(stderr, "fdb: cannot open the cluster\n");
+		return 1;
+	}
+	// One process clears the shared subspace (each run a fresh world at tick 0); the others wait for its ready marker.
+	if (proc == 0) {
+		if (!fdb.reset()) {
+			fprintf(stderr, "fdb: cannot clear the tidepool subspace\n");
+			return 1;
+		}
+		fdb.mark_ready();
+	} else if (!fdb.wait_ready(25.0)) {
+		fprintf(stderr, "fdb: process %d: proc 0 never signalled ready\n", proc);
 		return 1;
 	}
 	// Warm the fresh cluster before taking players: in its first 10-25 s a new
@@ -89,9 +108,9 @@ int main(int argc, char **argv) {
 		        r.commits, r.worst_ms, r.settled ? "settled" : "not settled (bind-by reached)");
 	}
 	Udp udp;
-	if (!udp.start("0.0.0.0", (uint16_t)port, nports)) return 1;
-	fprintf(stderr, "garrison server on udp %d-%d | hotspot seed %llu | terrain %s (%d layers, free %X, hotspot %X)\n", port,
-	        port + nports - 1, (unsigned long long)seed, terrain.c_str(), map.layers, map.free, map.hot);
+	if (!udp.start("0.0.0.0", (uint16_t)base, count)) return 1;
+	fprintf(stderr, "garrison server [proc %d/%d] on udp %d-%d | hotspot seed %llu | terrain %s (%d layers, free %X, hotspot %X)\n", proc, nproc, base,
+	        base + count - 1, (unsigned long long)seed, terrain.c_str(), map.layers, map.free, map.hot);
 	int threads = atoi(arg(argc, argv, "--threads", "0"));
 	if (threads <= 0) { // the cores this process may run on (taskset, cgroups), not the machine's
 		cpu_set_t set;
@@ -104,6 +123,8 @@ int main(int argc, char **argv) {
 	fprintf(stderr, "tick: %d threads, %d blocks, reach %d cells%s\n", pool.threads(), blocks, reach,
 	        plant ? ", PLANTED shared row" : "");
 	World w(seed, std::move(map), udp, fdb, pool, blocks, reach, plant);
+	w.proc_ = proc;
+	w.nproc_ = nproc;
 	w.audit_ = atoi(arg(argc, argv, "--audit", "0"));
 	fdb.inject_every = atoi(arg(argc, argv, "--inject-fail", "0"));
 	fdb.no_retry = atoi(arg(argc, argv, "--no-retry", "0")) != 0;
@@ -120,6 +141,7 @@ int main(int argc, char **argv) {
 	w.frames_wait_ = atoi(arg(argc, argv, "--frames-wait", "1")) != 0;
 	w.fdb_rv_chain_ = atoi(arg(argc, argv, "--fdb-rv-chain", "0")) != 0;
 	w.history_vis_ = atoi(arg(argc, argv, "--history-vis", "0"));
+	if (nproc > 1) w.history_vis_ = 0; // multi-process uses the per-pair visibility path (ghosts as candidates)
 	if (w.history_vis_ && w.frames_wait_) { // a refused tick rolls views back, and history mode keeps none to roll
 		fprintf(stderr, "--history-vis 1 needs --frames-wait 0\n");
 		return 1;

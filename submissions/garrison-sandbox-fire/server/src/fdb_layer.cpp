@@ -43,6 +43,16 @@ std::string tuple_key(const char *kind, int64_t id) {
 	return k;
 }
 
+// ("tidepool", kind, a, b): a two-integer key (a per-process cell guard, for one).
+static std::string tuple_key2(const char *kind, int64_t a, int64_t b) {
+	std::string k;
+	put_str(k, "tidepool");
+	put_str(k, kind);
+	put_int(k, a);
+	put_int(k, b);
+	return k;
+}
+
 // A block's rows go out in chunks of at most VALUE_CHUNK bytes, under
 // ("tidepool", "block", b, chunk): FDB refuses a value over 100,000 bytes, and a
 // block holds players/K x 36 bytes (25,000 players at K = 16 is 56 KB; 44,000 is
@@ -62,7 +72,11 @@ void BlockTxn::set_block(uint32_t b, std::string packed) {
 void BlockTxn::clear_blocks_from(uint32_t b) {
 	ops_.push_back({true, tuple_key("block", b), netphys::store::strinc(tuple_key("block"))});
 }
-void BlockTxn::guard_cells(uint32_t lo, uint32_t hi) { ranges_.push_back({tuple_key("cell", lo), tuple_key("cell", (int64_t)hi + 1)}); }
+void BlockTxn::guard_cells(int proc, uint32_t lo, uint32_t hi) { ranges_.push_back({tuple_key2("cell", proc, lo), tuple_key2("cell", proc, (int64_t)hi + 1)}); }
+void BlockTxn::clear_block_range(uint32_t lo, uint32_t hi) { ops_.push_back({true, tuple_key("block", lo), tuple_key("block", hi)}); }
+void BlockTxn::set_bar(int proc, uint32_t tick) { ops_.push_back({false, tuple_key("bar", proc), std::string((const char *)&tick, 4)}); }
+void BlockTxn::set_prow(uint32_t id, const uint8_t *row40) { ops_.push_back({false, tuple_key("prow", id), std::string((const char *)row40, 40)}); }
+void BlockTxn::clear_prow(uint32_t id) { ops_.push_back({true, tuple_key("prow", id), {}}); }
 void BlockTxn::set_name(uint32_t id, const std::string &name) { ops_.push_back({false, tuple_key("name", id), name}); }
 void BlockTxn::clear_name(uint32_t id) { ops_.push_back({true, tuple_key("name", id), {}}); }
 void BlockTxn::set_tick(const uint8_t *row, size_t n) {
@@ -386,4 +400,151 @@ bool FdbLayer::read_world( std::string &out) {
 	}
 	fdb_transaction_destroy(tr);
 	return ok;
+}
+
+uint32_t FdbLayer::read_bar_min(const char *kind, int nproc) {
+	// One transaction at a fresh read version, one get per process's barrier marker; the minimum is the tick every
+	// process has reached. A missing marker (a process not yet at this tick) reads 0, so the minimum gates on it.
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return 0;
+	set_timeout(tr, 1000);
+	uint32_t mn = UINT32_MAX;
+	for (int p = 0; p < nproc; p++) {
+		std::string k = tuple_key(kind, p);
+		FDBFuture *f = fdb_transaction_get(tr, (const uint8_t *)k.data(), (int)k.size(), 0);
+		wait(f);
+		fdb_bool_t present = 0;
+		const uint8_t *val = nullptr;
+		int len = 0;
+		uint32_t v = 0;
+		if (!fdb_future_get_value(f, &present, &val, &len) && present && len >= 4) std::memcpy(&v, val, 4);
+		fdb_future_destroy(f);
+		mn = std::min(mn, v);
+	}
+	fdb_transaction_destroy(tr);
+	return mn == UINT32_MAX ? 0 : mn;
+}
+
+void FdbLayer::mark_ready() {
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return;
+	set_timeout(tr, 5000);
+	std::string k = tuple_key("ready");
+	uint8_t one = 1;
+	fdb_transaction_set(tr, (const uint8_t *)k.data(), (int)k.size(), &one, 1);
+	FDBFuture *f = fdb_transaction_commit(tr);
+	wait(f);
+	fdb_future_destroy(f);
+	fdb_transaction_destroy(tr);
+}
+
+bool FdbLayer::wait_ready(double secs) {
+	auto t0 = std::chrono::steady_clock::now();
+	std::string k = tuple_key("ready");
+	for (;;) {
+		FDBTransaction *tr;
+		if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
+		set_timeout(tr, 1000);
+		FDBFuture *f = fdb_transaction_get(tr, (const uint8_t *)k.data(), (int)k.size(), 0);
+		wait(f);
+		fdb_bool_t present = 0;
+		const uint8_t *val = nullptr;
+		int len = 0;
+		bool ok = fdb_future_get_value(f, &present, &val, &len) == 0 && present;
+		fdb_future_destroy(f);
+		fdb_transaction_destroy(tr);
+		if (ok) return true;
+		if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > secs) return false;
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+}
+
+void FdbLayer::set_read_bar(int proc, uint32_t tick) {
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return;
+	set_timeout(tr, 1000);
+	std::string k = tuple_key("rbar", proc);
+	fdb_transaction_set(tr, (const uint8_t *)k.data(), (int)k.size(), (const uint8_t *)&tick, 4);
+	FDBFuture *f = fdb_transaction_commit(tr);
+	wait(f);
+	fdb_future_destroy(f);
+	fdb_transaction_destroy(tr);
+}
+
+bool FdbLayer::read_prows(std::string &out) {
+	std::string lo = tuple_key("prow"), hi = netphys::store::strinc(lo); // the whole per-player row subspace
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
+	set_timeout(tr, 5000);
+	bool ok = false;
+	for (int attempt = 0; attempt < 20; attempt++) {
+		out.clear();
+		std::string beg = lo;
+		fdb_error_t e = 0;
+		for (int more = 1, iter = 1; more && !e;) {
+			FDBFuture *f = fdb_transaction_get_range(tr, (const uint8_t *)beg.data(), (int)beg.size(), 0, 1, (const uint8_t *)hi.data(),
+			                                         (int)hi.size(), 0, 1, 0, 0, FDB_STREAMING_MODE_WANT_ALL, iter++, 0, 0);
+			wait(f);
+			const FDBKeyValue *kv;
+			int n = 0;
+			e = fdb_future_get_keyvalue_array(f, &kv, &n, &more);
+			if (!e) {
+				for (int i = 0; i < n; i++) out.append((const char *)kv[i].value, kv[i].value_length);
+				if (n > 0) beg.assign((const char *)kv[n - 1].key, kv[n - 1].key_length), beg += '\0';
+			}
+			fdb_future_destroy(f);
+		}
+		if (!e) { ok = true; break; }
+		FDBFuture *r = fdb_transaction_on_error(tr, e);
+		wait(r);
+		fdb_error_t e2 = fdb_future_get_error(r);
+		fdb_future_destroy(r);
+		if (e2) break;
+	}
+	fdb_transaction_destroy(tr);
+	return ok;
+}
+
+bool FdbLayer::commit_prows(int proc, uint32_t tick, const std::vector<std::pair<uint32_t, const uint8_t *>> &rows,
+                            const std::vector<uint32_t> &gone) {
+	FDBTransaction *tr;
+	if (!check(fdb_database_create_transaction(db_, &tr), "create_transaction")) return false;
+	set_timeout(tr, 5000);
+	std::string bk = tuple_key("bar", proc);
+	for (;;) { // FDB's own retry loop, ungated: the barrier marker and rows must land every tick
+		for (auto &[id, row] : rows) {
+			std::string k = tuple_key("prow", id);
+			fdb_transaction_set(tr, (const uint8_t *)k.data(), (int)k.size(), row, 40);
+		}
+		for (uint32_t id : gone) {
+			std::string k = tuple_key("prow", id);
+			fdb_transaction_clear(tr, (const uint8_t *)k.data(), (int)k.size());
+		}
+		fdb_transaction_set(tr, (const uint8_t *)bk.data(), (int)bk.size(), (const uint8_t *)&tick, 4);
+		FDBFuture *f = fdb_transaction_commit(tr);
+		wait(f);
+		fdb_error_t e = fdb_future_get_error(f);
+		fdb_future_destroy(f);
+		if (!e) {
+			int64_t cv = -1;
+			if (!fdb_transaction_get_committed_version(tr, &cv) && cv > committed_max) {
+				committed_max = cv;
+				committed_at_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+			}
+			fdb_transaction_destroy(tr);
+			commits++;
+			this->rows += rows.size();
+			return true;
+		}
+		FDBFuture *r = fdb_transaction_on_error(tr, e);
+		wait(r);
+		fdb_error_t e2 = fdb_future_get_error(r);
+		fdb_future_destroy(r);
+		if (e2) {
+			check(e2, "commit_prows");
+			fdb_transaction_destroy(tr);
+			failures++;
+			return false;
+		}
+	}
 }

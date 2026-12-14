@@ -11,6 +11,7 @@
 #include <array>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 struct Cast {
 	float bx, by;
@@ -129,6 +130,12 @@ class World : public NetHandler {
 	// kept until their destination was confirmed, and the --audit's world check
 	// (a confirmed player missing from FDB, or FDB's newest copy not the confirmed one).
 	uint64_t crossings = 0, kept = 0, released = 0, audit_lost = 0, audit_stale = 0, audit_split = 0;
+	// Multi-process (tick-inventory #30): one process a slice of the ports, each its own FDB client, the world
+	// shared through FDB. proc_ owns its players; the others' players are read back from FDB as read-only ghosts.
+	int proc_ = 0, nproc_ = 1;
+	static constexpr uint32_t BLOCK_STRIDE = 1u << 24; // each process's block ids live in [proc*STRIDE, (proc+1)*STRIDE)
+	uint64_t ghosts = 0, bar_misses = 0, ghost_stale = 0;
+	double union_ms = 0;
 
   private:
 	Udp &udp_;
@@ -207,6 +214,11 @@ class World : public NetHandler {
 	uint32_t next_id_ = 1;
 	std::unordered_map<uint32_t, size_t> conn_slot_;
 	std::unordered_map<uint32_t, std::pair<Session *, uint32_t>> pending_;
+	std::unordered_set<uint32_t> owned_ids_;             // ids of our own players (skipped in the union read)
+	std::unordered_map<uint32_t, size_t> ghost_slot_;    // other processes' players by id -> slot
+	std::vector<uint32_t> ghost_tick_;                   // per slot: the tick a ghost was last materialised
+	std::vector<uint32_t> prow_gone_;                    // departed ids whose per-player row must be cleared
+	std::vector<std::pair<uint32_t, const uint8_t *>> prow_rows_; // this tick's owned rows to publish
 	// grid
 	std::vector<uint32_t> start_, items_, gid_, chatters_;
 	std::vector<uint32_t> qx_, qy_, due_; // the sorted players in 1/64 units and due this tick, for scan_run
@@ -259,6 +271,9 @@ class World : public NetHandler {
 	void on_pick(size_t slot, uint8_t index);
 	void on_chat(size_t slot, const std::string &text);
 	void simulate();
+	void step_mp();                 // the multi-process tick (nproc_ > 1)
+	void read_union();             // materialise the other processes' players as ghosts from FDB
+	size_t alloc_ghost_slot(uint32_t id);
 	void colour_blocks();
 	void run_block(size_t b);
 	void encode_and_grid();

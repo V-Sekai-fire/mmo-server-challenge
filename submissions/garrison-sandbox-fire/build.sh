@@ -38,7 +38,7 @@ CXXFLAGS="-std=c++20 -O2 $SIMD -g -fno-omit-frame-pointer -ffp-contract=off -Wal
 	echo "rule link"
 	echo "  command = c++ \$cxxflags -o \$out \$in -lfdb_c -lpthread"
 	objs=""
-	for c in server/src/morton2d_gen.c server/src/scan_run_gen.c; do
+	for c in server/src/morton2d_gen.c server/src/scan_run_gen.c server/src/row_gen.c; do
 		o="build/$(basename "${c%.c}").o"; objs="$objs $o"
 		echo "build $o: cc $c"
 	done

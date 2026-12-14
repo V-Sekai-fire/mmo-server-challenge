@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct FDB_database;
@@ -25,10 +26,18 @@ class BlockTxn {
 	void set_block(uint32_t b, std::string packed);
 	// Clear the block keys from b on (blocks no longer cut this tick).
 	void clear_blocks_from(uint32_t b);
+	// Clear a contiguous block-id range [lo, hi) (a process's own blocks only in multi-process).
+	void clear_block_range(uint32_t lo, uint32_t hi);
+	// Multi-process tick barrier: (("tidepool","bar",proc)) = tick (4 bytes).
+	void set_bar(int proc, uint32_t tick);
 	// The block owns cells [lo, hi]: one read and one write conflict range over
 	// ("tidepool", "cell", lo..hi), so two blocks of one colour that share a
 	// cell conflict, and FDB refuses the later one.
-	void guard_cells(uint32_t lo, uint32_t hi);
+	void guard_cells(int proc, uint32_t lo, uint32_t hi);
+	// The per-player row space (("tidepool","prow",id) -> 40-byte row): one key a player, overwritten every tick, so a
+	// reader of the union world (another process) always sees the current row, with no braid kept-copies or stale blocks.
+	void set_prow(uint32_t id, const uint8_t *row40);
+	void clear_prow(uint32_t id);
 	void set_name(uint32_t id, const std::string &name);
 	void clear_name(uint32_t id);
 	void set_tick(const uint8_t *row, size_t n);
@@ -70,6 +79,16 @@ class FdbLayer {
 	// (taken after the previous colour committed). With it, two blocks of one
 	// colour that write the same row always conflict, whatever their timing.
 	int64_t read_version();
+	// The minimum tick every process (0..nproc-1) has committed its barrier marker for (0 if any is missing).
+	uint32_t read_bar_min(const char *kind, int nproc);
+	// The read barrier: a process marks it has read this tick's world, so no process commits the next tick until all have.
+	void set_read_bar(int proc, uint32_t tick);
+	// Publish this process's live players in one ungated transaction: every ("prow",id) set to its current row, the
+	// departed cleared, and ("bar",proc) = tick. Ungated so the cross-process world is never left stale by the budget.
+	bool commit_prows(int proc, uint32_t tick, const std::vector<std::pair<uint32_t, const uint8_t *>> &rows, const std::vector<uint32_t> &gone);
+	// Process 0 marks the fresh world ready after reset; the others wait before they read or warm.
+	void mark_ready();
+	bool wait_ready(double secs);
 	// Commit a block at read version rv (callable from the worker that built the
 	// block); finish waits for it, retrying on a retryable error.
 	void start(BlockTxn &b, int64_t rv);
@@ -99,6 +118,8 @@ class FdbLayer {
 	// Read every block's rows back (the whole world) at a fresh read version. false: FDB would not answer.
 	int64_t world_read_ms = 10; // step 10a: a one-shot read bounded well under the 40 ms a tick may block; over it, the read fails (a miss), never eating more than its budget
 	bool read_world(std::string &out);
+	// Read the per-player row space (("tidepool","prow",*)): one 40-byte value a live player, every process's.
+	bool read_prows(std::string &out);
 
   private:
 	FDB_database *db_ = nullptr;
