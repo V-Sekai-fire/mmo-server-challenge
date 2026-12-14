@@ -23,9 +23,9 @@ struct MortonTree {
 		float x0, y0, x1, y1; // union of the positions in the run
 		uint32_t offset, span; // the run of sorted players
 		uint32_t skip; // pre-order index after this subtree
-		uint32_t leaf; // 1: no children (a run of one code, or at most leaf_size players)
+		uint32_t leaf; // 1: no children (a run of one code, or at most LEAF players)
 	};
-	uint32_t leaf_size = 8; // a run of at most this many players is a leaf (--tree-leaf)
+	static constexpr uint32_t LEAF = 8;
 	std::vector<Node> nodes;
 
 	// code(j): the Morton cell code of sorted player j (non-decreasing in j); x[j], y[j]: its position.
@@ -55,7 +55,7 @@ struct MortonTree {
 			uint32_t id = (uint32_t)nodes.size();
 			nodes.push_back({0, 0, 0, 0, f.lo, f.hi - f.lo, 0, 0});
 			uint32_t a = code(f.lo), b = code(f.hi - 1);
-			if (a == b || f.hi - f.lo <= leaf_size) {
+			if (a == b || f.hi - f.lo <= LEAF) {
 				Node &nd = nodes[id];
 				nd.leaf = 1;
 				nd.x0 = nd.x1 = x[f.lo], nd.y0 = nd.y1 = y[f.lo];

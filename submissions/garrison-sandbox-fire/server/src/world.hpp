@@ -76,11 +76,6 @@ class World : public NetHandler {
 	uint32_t plant_slow_ = 0; // planted lane: N hash rounds a live player a tick, serial (probe calibration)
 	volatile uint64_t plant_sink_ = 0;
 	bool plant_dup_ = false; // planted lane: each block's first player written twice at one tick, one byte apart
-	// tuning (spikes 6003-00x): the views' schedule and the blocks' cut; the defaults are the behaviour before them
-	bool views_by_block_ = false, block_cost_ = false;
-	size_t view_chunk_ = 0;
-	uint32_t tree_leaf_ = 8; // the radix tree's leaf size (--tree-leaf)
-	template <typename Fn> void each_viewer(Fn fn);
 	bool spawn_gather_ = false; // stress: every player spawns within 20 units of (gather_x_, gather_y_)
 	double gather_x_ = 0, gather_y_ = 0;
 	bool send_on_failure_ = false; // planted lane: the old, less strict behaviour
