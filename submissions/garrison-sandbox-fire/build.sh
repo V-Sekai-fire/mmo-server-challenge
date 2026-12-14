@@ -22,7 +22,7 @@ USE_AVX=${USE_AVX:-1} USE_AVX512F=${USE_AVX512F:-0} SIMD=""
 # -g and frame pointers: symbols and stacks for bpftrace/perf profiling (about 1% cost).
 # morton2d_gen.c and scan_run_gen.c are generated from Lean (server/lean, Trust-Lean): compiled as C11, as proved.
 CFLAGS="-std=c11 -O2 $SIMD -g -fno-omit-frame-pointer -Wall -Werror"
-CXXFLAGS="-std=c++20 -O2 $SIMD -g -fno-omit-frame-pointer -ffp-contract=off -Wall"
+CXXFLAGS="-std=c++20 -O2 $SIMD -g -fno-omit-frame-pointer -ffp-contract=off -Wall -Ithird_party/hidama-logic-store/include"
 # A build.ninja: one object a source (parallel), then one link. Ninja skips a step whose inputs did not change.
 {
 	echo "cflags = $CFLAGS"
