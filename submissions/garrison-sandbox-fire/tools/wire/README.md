@@ -6,7 +6,7 @@ from inside it, so packets leave on the USB NIC, cross the router's switch and c
 
     sudo install -m644 tools/wire/garrison-wire-*.service /etc/systemd/system/
     sudo systemctl daemon-reload
-    sudo systemctl start garrison-wire-setup       # root, once a boot: setup.sh's sysctls, as on the box
+    sudo systemctl start garrison-wire-setup       # root, once a boot: setup.sh's sysctls and no firewall, as on the box
     sudo systemctl start garrison-wire-netns       # root, once: the NIC into netns gbots
     sudo systemctl start garrison-wire-bots@200    # 200 bots, as setup, inside gbots, for SECS (90) seconds
     sudo systemctl stop garrison-wire-bots@200 garrison-wire-netns   # the NIC returns to the host
