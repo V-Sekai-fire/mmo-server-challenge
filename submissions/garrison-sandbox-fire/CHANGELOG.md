@@ -7,6 +7,17 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## FDB per thread, measured: it steals the tick's cores (2026-12-13)
+
+`run.sh` gains default-off knobs: `FDB_PER_THREAD=1` runs one fdbserver a hyperthread (not one a real core), and
+`FDB_COMMIT_PROXIES`/`FDB_GRV_PROXIES`/`FDB_RESOLVERS` configure a richer cluster. Measured in an empty namespace,
+200 players, `FDB_PER_THREAD=1 FDB_COMMIT_PROXIES=3 FDB_GRV_PROXIES=1`: the tick's sim jumped to 10-13 ms (from ~2)
+and worst ticks ran 50-61 ms with late ticks, because 8 fdbservers and 3 proxies oversubscribe the box's 8 vCPUs and
+steal the cores the tick needs. This is the inverted priority made literal: FDB (low priority) taking cycles from the
+tick (high). So per-thread FDB only pays with the shared-nothing split (a single-core game server a core, each with
+its own fdbserver, coordinating through FDB), never as extra FDB processes beside one monolithic tick. The knobs stay
+default-off; the default run (one fdbserver a core, single configuration) is unchanged.
+
 ## Step 10b, part 1: the FDB keys reuse relstore's tuple layer (2026-12-13)
 
 Garrison keyed its FDB spaces with a bespoke codec (`put_str`/`put_int`, FDB tuple integers `0x14`). It now uses the

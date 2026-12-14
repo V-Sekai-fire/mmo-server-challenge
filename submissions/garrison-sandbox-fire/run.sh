@@ -42,6 +42,12 @@ for c in $(printf '%s\n' "${!OK[@]}" | sort -n); do
 	SRV_CPUS+=("${T[0]}") FDB_CPUS+=("${T[-1]}")
 done
 [ "${#FDB_CPUS[@]}" -gt 0 ] || FDB_CPUS=("") # no taskset: one fdbserver, nothing pinned
+# FDB_PER_THREAD=1: one fdbserver a hyperthread (not one a real core), so the cluster has more processes to place
+# commit and GRV proxies on (FDB_COMMIT_PROXIES / FDB_GRV_PROXIES). Evidence a richer cluster holds (fdb-benchmark);
+# the game server still pins to SRV_CPUS. The shared-nothing split (a single-core game server a core) is step 10.
+if [ "${FDB_PER_THREAD:-0}" = 1 ]; then
+	FDB_CPUS=(); for c in $(printf '%s\n' "${!OK[@]}" | sort -n); do FDB_CPUS+=("$c"); done
+fi
 FDB_PIDS=()
 for i in "${!FDB_CPUS[@]}"; do
 	pin=(); [ -n "${FDB_CPUS[$i]}" ] && pin=(taskset -c "${FDB_CPUS[$i]}")
@@ -60,7 +66,11 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 143' INT TERM
-fdbcli -C "$CF" --exec "configure new single ssd-rocksdb-v1" --timeout 20 >/dev/null
+FDB_CFG="configure new single ssd-rocksdb-v1"
+[ -n "${FDB_COMMIT_PROXIES:-}" ] && FDB_CFG="$FDB_CFG commit_proxies=$FDB_COMMIT_PROXIES"
+[ -n "${FDB_GRV_PROXIES:-}" ] && FDB_CFG="$FDB_CFG grv_proxies=$FDB_GRV_PROXIES"
+[ -n "${FDB_RESOLVERS:-}" ] && FDB_CFG="$FDB_CFG resolvers=$FDB_RESOLVERS"
+fdbcli -C "$CF" --exec "$FDB_CFG" --timeout 20 >/dev/null
 for _ in $(seq 1 40); do
 	fdbcli -C "$CF" --exec "status minimal" --timeout 5 2>/dev/null | grep -q "database is available" && break
 	sleep 0.5

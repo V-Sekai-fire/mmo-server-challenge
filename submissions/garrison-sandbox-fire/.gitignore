@@ -13,3 +13,4 @@ __pycache__/
 /web-out/
 # Godot editor cache: never committed
 client/.godot/
+.ninja_*
