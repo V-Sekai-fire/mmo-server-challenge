@@ -3,22 +3,22 @@
 // clear of the inner box is one interval; a node outside the outer box or
 // inside the inner box is skipped; any other node is split in two.
 relation ring_emit(t, node, ob, ib, out):
-  fresh (sq):
+  given (sq):
     square(t, node, sq)
-    conde
+    any
     | inside(sq, ob)
-      out == node
+      out =~ node
     | meets(sq, ob)
       sticks_out(sq, ob)
       ring_split(t, node, ob, ib, out)
 
 relation ring_split(t, node, ob, ib, out):
-  fresh (ch):
+  given (ch):
     child(node, ch)
     ring_emit(t, ch, ob, ib, out)
 
 relation in_ring(t, p, ob, ib):
-  fresh (node, m):
+  given (node, m):
     ring_emit(t, [], ob, ib, node)
     shape(t, p)
     interleave(p, m)

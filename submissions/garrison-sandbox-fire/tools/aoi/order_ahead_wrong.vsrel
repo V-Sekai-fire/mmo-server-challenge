@@ -2,37 +2,37 @@
 // Two sub-sims, a and b: each moves its players, builds its viewers' views,
 // then moves again next tick. A view reads both sub-sims' players.
 relation selecto(x, l, rest):
-  conde
-  | [x, & rest] == l
-  | fresh (h, t, r):
-      [h, & t] == l
-      [h, & r] == rest
+  any
+  | [x, & rest] =~ l
+  | given (h, t, r):
+      [h, & t] =~ l
+      [h, & r] =~ rest
       selecto(x, t, r)
 
 relation perm(l, p):
-  conde
-  | l == []
-    p == []
-  | fresh (x, rest, pr):
+  any
+  | l =~ []
+    p =~ []
+  | given (x, rest, pr):
       selecto(x, l, rest)
-      [x, & pr] == p
+      [x, & pr] =~ p
       perm(rest, pr)
 
 relation member(x, l):
-  conde
-  | fresh (r):
-      [x, & r] == l
-  | fresh (h, r):
-      [h, & r] == l
+  any
+  | given (r):
+      [x, & r] =~ l
+  | given (h, r):
+      [h, & r] =~ l
       member(x, r)
 
 relation before(x, y, l):
-  conde
-  | fresh (r):
-      [x, & r] == l
+  any
+  | given (r):
+      [x, & r] =~ l
       member(y, r)
-  | fresh (h, r):
-      [h, & r] == l
+  | given (h, r):
+      [h, & r] =~ l
       before(x, y, r)
 
 relation chains(o):
@@ -43,13 +43,13 @@ relation chains(o):
 
 // A view at the wrong tick: before the other sub-sim's move, or after its next move.
 relation wrong(o):
-  conde
+  any
   | before(#'va, #'mb, o)
   | before(#'nb, #'va, o)
   | before(#'vb, #'ma, o)
   | before(#'na, #'vb, o)
 
-run (q):
+solve (q):
   perm([#'ma, #'va, #'na, #'mb, #'vb, #'nb], q)
   chains(q)
   wrong(q)

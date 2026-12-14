@@ -1,10 +1,10 @@
 // (region, cell) pairs the ring's Morton intervals cover (expect the control's count).
-run (q):
-  fresh (t, region, bx, ob, ib, p):
+solve (q):
+  given (t, region, bx, ob, ib, p):
     tmpl(t)
     regions(t, region, bx)
     grow(bx, [#'u, #'u], ob)
     grow(bx, [#'u], ib)
     in_ring(t, p, ob, ib)
     point(t, p)
-    q == [region, p]
+    q =~ [region, p]

@@ -1,6 +1,6 @@
 // The same with row-major cuts (the axes' bits one after another, the server today).
-run (q):
-  fresh (t, k, c, d, mc, md, tc, td):
+solve (q):
+  given (t, k, c, d, mc, md, tc, td):
     tmpl(t)
     sub(k)
     point(t, c)
@@ -11,4 +11,4 @@ run (q):
     take(k, mc, tc)
     take(k, md, td)
     differ(tc, td)
-    q == [c, d]
+    q =~ [c, d]

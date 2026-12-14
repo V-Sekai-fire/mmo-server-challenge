@@ -1,20 +1,20 @@
 // The decomposition of a box into Morton intervals: a node inside is one
 // interval; a node that meets the box and sticks out is split in two.
 relation emit(t, node, bx, out):
-  fresh (sq):
+  given (sq):
     square(t, node, sq)
-    conde
+    any
     | inside(sq, bx)
-      out == node
+      out =~ node
     | meets(sq, bx)
       sticks_out(sq, bx)
-      fresh (ch):
+      given (ch):
         child(node, ch)
         emit(t, ch, bx, out)
 
 // a cell under an emitted interval: the node fixes the code's leading bits
 relation covered(t, p, bx):
-  fresh (node, m):
+  given (node, m):
     emit(t, [], bx, node)
     shape(t, p)
     interleave(p, m)

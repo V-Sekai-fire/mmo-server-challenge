@@ -1,26 +1,26 @@
 // Planted: below the root, a node that meets the box and sticks out is
 // emitted whole instead of split (cells outside the box get in).
 relation emit(t, node, bx, out):
-  fresh (sq):
+  given (sq):
     square(t, node, sq)
-    conde
+    any
     | inside(sq, bx)
-      out == node
+      out =~ node
     | meets(sq, bx)
       sticks_out(sq, bx)
-      node == []
-      fresh (ch):
+      node =~ []
+      given (ch):
         child(node, ch)
         emit(t, ch, bx, out)
     | meets(sq, bx)
       sticks_out(sq, bx)
-      fresh (b, r):
-        node == [b, & r]
-      out == node
+      given (b, r):
+        node =~ [b, & r]
+      out =~ node
 
 // a cell under an emitted interval: the node fixes the code's leading bits
 relation covered(t, p, bx):
-  fresh (node, m):
+  given (node, m):
     emit(t, [], bx, node)
     shape(t, p)
     interleave(p, m)

@@ -1,9 +1,9 @@
 // (box, cell) pairs, a cell in a box: the box areas (control).
-run (q):
-  fresh (t, bx, p):
+solve (q):
+  given (t, bx, p):
     tmpl(t)
     pick(bx)
     box(t, bx)
     point(t, p)
     in_box(p, bx)
-    q == [bx, p]
+    q =~ [bx, p]

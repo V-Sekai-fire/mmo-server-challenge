@@ -1,6 +1,6 @@
 // Neighbouring pairs straddling two sub-sims cut by the top Morton bits (sub(k): k bits).
-run (q):
-  fresh (t, k, c, d, mc, md, tc, td):
+solve (q):
+  given (t, k, c, d, mc, md, tc, td):
     tmpl(t)
     sub(k)
     point(t, c)
@@ -11,4 +11,4 @@ run (q):
     take(k, mc, tc)
     take(k, md, td)
     differ(tc, td)
-    q == [c, d]
+    q =~ [c, d]

@@ -1,8 +1,8 @@
 // Ordered pairs of cells within one cell of each other, a cell with itself included (control).
-run (q):
-  fresh (t, c, d):
+solve (q):
+  given (t, c, d):
     tmpl(t)
     point(t, c)
     point(t, d)
     near(c, d, [#'u])
-    q == [c, d]
+    q =~ [c, d]

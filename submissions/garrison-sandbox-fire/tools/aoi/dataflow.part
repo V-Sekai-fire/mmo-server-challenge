@@ -4,61 +4,61 @@
 // depends on are placed (no global barrier): a view after the tick-1 moves of its block and neighbours; a's
 // tick-2 move after its own tick-1 move and every tick-1 view that reads a.
 relation member(x, l):
-  conde
-  | fresh (r):
-      [x, & r] == l
-  | fresh (h, r):
-      [h, & r] == l
+  any
+  | given (r):
+      [x, & r] =~ l
+  | given (h, r):
+      [h, & r] =~ l
       member(x, r)
 
 relation before(x, y, l):
-  conde
-  | fresh (r):
-      [x, & r] == l
+  any
+  | given (r):
+      [x, & r] =~ l
       member(y, r)
-  | fresh (h, r):
-      [h, & r] == l
+  | given (h, r):
+      [h, & r] =~ l
       before(x, y, r)
 
 relation selecto(x, l, rest):
-  conde
-  | [x, & rest] == l
-  | fresh (h, t, r):
-      [h, & t] == l
-      [h, & r] == rest
+  any
+  | [x, & rest] =~ l
+  | given (h, t, r):
+      [h, & t] =~ l
+      [h, & r] =~ rest
       selecto(x, t, r)
 
 relation all_in(ps, placed):
-  conde
-  | ps == []
-  | fresh (h, t):
-      [h, & t] == ps
+  any
+  | ps =~ []
+  | given (h, t):
+      [h, & t] =~ ps
       member(h, placed)
       all_in(t, placed)
 
 relation preds(x, p):
-  conde
-  | x == #'ma1
-    p == []
-  | x == #'mb1
-    p == []
-  | x == #'mc1
-    p == []
-  | x == #'va1
-    p == [#'ma1, #'mb1]
-  | x == #'vb1
-    p == [#'ma1, #'mb1, #'mc1]
-  | x == #'vc1
-    p == [#'mb1, #'mc1]
-  | x == #'ma2
-    p == @MA2@
+  any
+  | x =~ #'ma1
+    p =~ []
+  | x =~ #'mb1
+    p =~ []
+  | x =~ #'mc1
+    p =~ []
+  | x =~ #'va1
+    p =~ [#'ma1, #'mb1]
+  | x =~ #'vb1
+    p =~ [#'ma1, #'mb1, #'mc1]
+  | x =~ #'vc1
+    p =~ [#'mb1, #'mc1]
+  | x =~ #'ma2
+    p =~ @MA2@
 
 // r is the schedule newest first
 relation sched(rem, placed, r):
-  conde
-  | rem == []
-    r == placed
-  | fresh (x, rest, ps):
+  any
+  | rem =~ []
+    r =~ placed
+  | given (x, rest, ps):
       selecto(x, rem, rest)
       preds(x, ps)
       all_in(ps, placed)
@@ -70,7 +70,7 @@ relation happened(x, y, r):
 
 // a view reads a block at the wrong tick: before that block's tick-1 move, or after a's tick-2 move
 relation wrong(r):
-  conde
+  any
   | happened(#'va1, #'ma1, r)
   | happened(#'va1, #'mb1, r)
   | happened(#'vb1, #'ma1, r)

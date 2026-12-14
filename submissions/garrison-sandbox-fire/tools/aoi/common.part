@@ -1,122 +1,122 @@
 // One viewer and one other player over 6 ticks. Bands: #'n within 50, #'f 50
 // to 150, #'k 150 to 155, #'o beyond 155 (docs/CORE.md, What every player sees).
 relation move(a, b):
-  conde
-  | a == #'n
-    b == #'n
-  | a == #'n
-    b == #'f
-  | a == #'f
-    b == #'n
-  | a == #'f
-    b == #'f
-  | a == #'f
-    b == #'k
-  | a == #'f
-    b == #'o
-  | a == #'k
-    b == #'f
-  | a == #'k
-    b == #'k
-  | a == #'k
-    b == #'o
-  | a == #'o
-    b == #'f
-  | a == #'o
-    b == #'k
-  | a == #'o
-    b == #'o
+  any
+  | a =~ #'n
+    b =~ #'n
+  | a =~ #'n
+    b =~ #'f
+  | a =~ #'f
+    b =~ #'n
+  | a =~ #'f
+    b =~ #'f
+  | a =~ #'f
+    b =~ #'k
+  | a =~ #'f
+    b =~ #'o
+  | a =~ #'k
+    b =~ #'f
+  | a =~ #'k
+    b =~ #'k
+  | a =~ #'k
+    b =~ #'o
+  | a =~ #'o
+    b =~ #'f
+  | a =~ #'o
+    b =~ #'k
+  | a =~ #'o
+    b =~ #'o
 
 relation anyband(b):
-  conde
-  | b == #'n
-  | b == #'f
-  | b == #'k
-  | b == #'o
+  any
+  | b =~ #'n
+  | b =~ #'f
+  | b =~ #'k
+  | b =~ #'o
 
 relation chain(prev, ds, bs):
-  conde
-  | ds == []
-    bs == []
-  | fresh (d, dr, b, br):
-      [d, & dr] == ds
-      [b, & br] == bs
+  any
+  | ds =~ []
+    bs =~ []
+  | given (d, dr, b, br):
+      [d, & dr] =~ ds
+      [b, & br] =~ bs
       move(prev, b)
       chain(b, dr, br)
 
 relation walk(start, ds, bs):
-  fresh (d, dr, br):
-    [d, & dr] == ds
-    [start, & br] == bs
+  given (d, dr, br):
+    [d, & dr] =~ ds
+    [start, & br] =~ bs
     chain(start, dr, br)
 
 // The trace: [band, visible after the tick, sent this tick] each tick.
 relation trace(bs, ds, vin, tr):
-  conde
-  | bs == []
-    tr == []
-  | fresh (b, br, d, dr, v, s, r):
-      [b, & br] == bs
-      [d, & dr] == ds
+  any
+  | bs =~ []
+    tr =~ []
+  | given (b, br, d, dr, v, s, r):
+      [b, & br] =~ bs
+      [d, & dr] =~ ds
       step(b, d, vin, v, s)
-      [[b, v, s], & r] == tr
+      [[b, v, s], & r] =~ tr
       trace(br, dr, v, r)
 
 relation far_quiet(x):
-  conde
-  | x == [#'f, #'in, #'n]
-  | x == [#'k, #'in, #'n]
+  any
+  | x =~ [#'f, #'in, #'n]
+  | x =~ [#'k, #'in, #'n]
 
 relation unseen_in_range(x):
-  conde
-  | fresh (s):
-      x == [#'n, #'out, s]
-  | fresh (s):
-      x == [#'f, #'out, s]
+  any
+  | given (s):
+      x =~ [#'n, #'out, s]
+  | given (s):
+      x =~ [#'f, #'out, s]
 
 relation gone_kept(x):
-  fresh (s):
-    x == [#'o, #'in, s]
+  given (s):
+    x =~ [#'o, #'in, s]
 
 // A rule broken at the head of the trace.
 relation bad_here(tr):
-  conde
-  | fresh (v, r):
-      [[#'n, v, #'n], & r] == tr
-  | fresh (v, r):
-      [[#'o, v, #'y], & r] == tr
-  | fresh (a, b, c, d, r):
-      [a, b, c, d, & r] == tr
+  any
+  | given (v, r):
+      [[#'n, v, #'n], & r] =~ tr
+  | given (v, r):
+      [[#'o, v, #'y], & r] =~ tr
+  | given (a, b, c, d, r):
+      [a, b, c, d, & r] =~ tr
       far_quiet(a)
       far_quiet(b)
       far_quiet(c)
       far_quiet(d)
-  | fresh (a, b, c, d, r):
-      [a, b, c, d, & r] == tr
+  | given (a, b, c, d, r):
+      [a, b, c, d, & r] =~ tr
       unseen_in_range(a)
       unseen_in_range(b)
       unseen_in_range(c)
       unseen_in_range(d)
-  | fresh (a, b, c, d, r):
-      [a, b, c, d, & r] == tr
+  | given (a, b, c, d, r):
+      [a, b, c, d, & r] =~ tr
       gone_kept(a)
       gone_kept(b)
       gone_kept(c)
       gone_kept(d)
 
 relation bad(tr):
-  conde
+  any
   | bad_here(tr)
-  | fresh (h, r):
-      [h, & r] == tr
+  | given (h, r):
+      [h, & r] =~ tr
       bad(r)
 
 // One case (tools/aoi/check.sh fills these in): a phase's due ticks, the
 // band at tick 0 and whether the player was visible before it.
-run (q):
-  fresh (ds, bs, tr):
-    ds == @DUES@
+solve (q):
+  given (ds, bs, tr):
+    ds =~ @DUES@
     walk(@START@, ds, bs)
     trace(bs, ds, @VIS0@, tr)
     bad(tr)
-    q == [ds, tr]
+    q =~ [ds, tr]

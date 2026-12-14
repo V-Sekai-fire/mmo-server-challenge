@@ -1,6 +1,6 @@
 // (region, cell) pairs in the ring: outer box (grown by 2) minus inner (by 1), cell by cell (control).
-run (q):
-  fresh (t, region, bx, ob, ib, p):
+solve (q):
+  given (t, region, bx, ob, ib, p):
     tmpl(t)
     regions(t, region, bx)
     grow(bx, [#'u, #'u], ob)
@@ -8,4 +8,4 @@ run (q):
     point(t, p)
     in_box(p, ob)
     outside(p, ib)
-    q == [region, p]
+    q =~ [region, p]

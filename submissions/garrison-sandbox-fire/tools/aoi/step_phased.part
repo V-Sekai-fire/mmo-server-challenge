@@ -1,37 +1,37 @@
 // The phased scan: the near disk every tick; the far band only when due,
 // entering within 150 and keeping within 155; otherwise carried, not sent.
 relation step(band, due, vin, vout, sent):
-  conde
-  | band == #'n
-    vout == #'in
-    sent == #'y
-  | band == #'f
-    due == #'y
-    vout == #'in
-    sent == #'y
-  | band == #'k
-    due == #'y
-    vin == #'in
-    vout == #'in
-    sent == #'y
-  | band == #'k
-    due == #'y
-    vin == #'out
-    vout == #'out
-    sent == #'n
-  | band == #'o
-    due == #'y
-    vout == #'out
-    sent == #'n
-  | band == #'f
-    due == #'n
-    vout == vin
-    sent == #'n
-  | band == #'k
-    due == #'n
-    vout == vin
-    sent == #'n
-  | band == #'o
-    due == #'n
-    vout == vin
-    sent == #'n
+  any
+  | band =~ #'n
+    vout =~ #'in
+    sent =~ #'y
+  | band =~ #'f
+    due =~ #'y
+    vout =~ #'in
+    sent =~ #'y
+  | band =~ #'k
+    due =~ #'y
+    vin =~ #'in
+    vout =~ #'in
+    sent =~ #'y
+  | band =~ #'k
+    due =~ #'y
+    vin =~ #'out
+    vout =~ #'out
+    sent =~ #'n
+  | band =~ #'o
+    due =~ #'y
+    vout =~ #'out
+    sent =~ #'n
+  | band =~ #'f
+    due =~ #'n
+    vout =~ vin
+    sent =~ #'n
+  | band =~ #'k
+    due =~ #'n
+    vout =~ vin
+    sent =~ #'n
+  | band =~ #'o
+    due =~ #'n
+    vout =~ vin
+    sent =~ #'n

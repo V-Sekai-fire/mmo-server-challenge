@@ -1,6 +1,6 @@
 // Ring intervals holding a cell outside the outer box (expect none).
-run (q):
-  fresh (t, region, bx, ob, ib, p):
+solve (q):
+  given (t, region, bx, ob, ib, p):
     tmpl(t)
     regions(t, region, bx)
     grow(bx, [#'u, #'u], ob)
@@ -8,4 +8,4 @@ run (q):
     in_ring(t, p, ob, ib)
     point(t, p)
     outside(p, ob)
-    q == [region, p]
+    q =~ [region, p]
