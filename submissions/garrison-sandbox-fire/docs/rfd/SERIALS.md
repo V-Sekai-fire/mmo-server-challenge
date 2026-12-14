@@ -23,6 +23,7 @@ renumber it.
 | 6005 | [`RFD66606-6005.md`](../issues/RFD66606-6005.md) — flake: stock FDB 8.0.1 + netphys carve + solidcraft + OpenSubdiv + vsrel + asmjit (ON) | 2026-12-09 |
 | 6006 | [`RFD66606-6006.md`](../issues/RFD66606-6006.md) — client: browser client, plain JS canvas, animated Lottie 2D art, the challenge bridge | 2026-12-09 |
 | 6009 | [`RFD66606-6009.md`](../issues/RFD66606-6009.md) — server: separate the simulation from its durability (intents reliable, state as timelines behind a latency gate; amends 6003) | 2026-12-12 |
+| 6010 | [`RFD66606-6010.md`](../issues/RFD66606-6010.md) — server: scale the FDB layer by processes (Morton-cell territories, SO_REUSEPORT, proved halo reads; extends 6003, builds on 6009) | 2026-12-14 |
 
 ## Retired
 
