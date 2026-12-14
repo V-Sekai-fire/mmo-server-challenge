@@ -1,13 +1,13 @@
-# The server's side of tick level 1's wire, as the box: setup.sh's sysctls (128 MB socket caps, NIC budgets) and no
-# firewall (the box has none; on enp6s0 firewalld's nft chains and conntrack ran in every packet's path). Stopping
-# this unit starts firewalld again. Root: install and start once a boot.
+# The server's side of tick level 1's wire, as the box: setup.sh's sysctls (128 MB socket caps, NIC budgets; global,
+# so they reach the containers). The containers' own namespaces keep the desk's firewall out of the wire's path.
+# The desk's second USB NIC (enp2s0f0u2u2) gets 10.77.0.3 on the wire's subnet, so the host's web bridge reaches
+# the server container (a macvlan's parent cannot). Root: install and start once a boot.
 [Unit]
-Description=Garrison wire: the box's socket and NIC sysctls (setup.sh) and no firewall on this desk
-Before=garrison-wire-bots@.service
+Description=Garrison wire: the box's socket and NIC sysctls (setup.sh), and the desk on the wire's subnet
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/setup.sh
-ExecStart=/usr/bin/systemctl stop firewalld
-ExecStop=/usr/bin/systemctl start firewalld
+ExecStart=-/usr/sbin/ip addr add 10.77.0.3/24 dev enp2s0f0u2u2
+ExecStop=-/usr/sbin/ip addr del 10.77.0.3/24 dev enp2s0f0u2u2

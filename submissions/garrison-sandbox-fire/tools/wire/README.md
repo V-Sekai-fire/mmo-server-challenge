@@ -1,16 +1,33 @@
 # The wire: bots over a cable (tick level 1)
 
 On loopback the bots' receive runs inside the server's `sendmmsg`, so a profile charges it to the server. Here the
-bots run in a network namespace that owns a USB NIC (RTL8156, 2.5 Gbit/s, `r8152`): the server's address is remote
-from inside it, so packets leave on the USB NIC, cross the router's switch and come back on `enp6s0`.
+server and the bots run in two rootful podman quadlets, each owning an address on a physical NIC through a macvlan:
+the server at 10.77.0.1 on `enp6s0` (igc, 2.5 Gbit/s), the bots at 10.77.0.2 on a USB NIC (`enp2s0f0u2u1`, RTL8156,
+2.5 Gbit/s); their datagrams cross the router's switch. Each container has its own network namespace, so the
+desk's firewall is not in the path (the box has none). Both run the flake's devshell from the host's `/nix`
+(`/opt/garrison/devshell.sh` for `run.sh`, `target/harness-devshell.sh` for `ip` and the bots) and `tide-bot` built
+in the harness devshell (`target/release`).
 
-    sudo install -m644 tools/wire/garrison-wire-*.service /etc/systemd/system/
+Install (root), once; the first start pulls `ubuntu:24.04`:
+
+    sudo install -m644 tools/wire/*.network tools/wire/*.container /etc/containers/systemd/
+    sudo install -m644 tools/wire/garrison-wire-irqs.service tools/wire/garrison-wire-setup.service /etc/systemd/system/
     sudo systemctl daemon-reload
-    sudo systemctl start garrison-wire-setup       # root, once a boot: setup.sh's sysctls and no firewall, as on the box
-    sudo systemctl start garrison-wire-netns       # root, once: the NIC into netns gbots
-    sudo systemctl start garrison-wire-bots@200    # 200 bots, as setup, inside gbots, for SECS (90) seconds
-    sudo systemctl stop garrison-wire-bots@200 garrison-wire-netns   # the NIC returns to the host
 
-Checks that it is the wire: `sudo ip netns exec gbots ip -s link` and `ip -s link show enp6s0` both count the
-traffic; the server's profile shows no bot receive inside `sendmmsg`. The units name this desk's NIC, address and
-server address (`enp2s0f0u2u1`, 192.168.1.232/24, 192.168.1.230); edit them for another desk.
+Run:
+
+    sudo systemctl start garrison-wire-setup        # setup.sh's sysctls; the desk's other USB NIC at 10.77.0.3
+    sudo systemctl start garrison-wire-irqs         # bots' NIC interrupts on 4-7,12-15, the server's on 0-3,8-11
+    sudo systemctl start garrison-wire-server       # run.sh at 10.77.0.1:7400 on CPUs 0-3,8-11
+    sudo systemctl start garrison-wire-bots@5048    # 5,048 bots on CPUs 4-7,12-15 for 900 s
+
+Logs: `journalctl -u garrison-wire-server` (the tick lines), `journalctl -u garrison-wire-bots@5048`. Stop them
+in reverse; stopping `garrison-wire-irqs` starts irqbalance again.
+
+Watching in a browser: a macvlan's parent cannot reach its child, so the web bridge runs on the host and reaches
+the server through the desk's other USB NIC (10.77.0.3, set by `garrison-wire-setup`):
+`tide-bridge --listen 127.0.0.1:8097 --web web --data data` with `TIDE_SERVER=10.77.0.1:7400`, and
+`tailscale funnel --bg 8097` publishes it over HTTPS.
+
+Checks that it is the wire: `ip -s link show enp6s0` and the USB NIC's counters both count the traffic; BPF finds
+no bot receive inside the server's `sendmmsg`. The files name this desk's NICs and CPUs; edit them for another desk.

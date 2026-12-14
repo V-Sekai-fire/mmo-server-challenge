@@ -1,0 +1,23 @@
+# Tick level 1's server: run.sh (its own FoundationDB, the flake's devshell from the host's /nix and /opt/garrison)
+# at 10.77.0.1 on enp6s0's macvlan, on the box's CPUs. Its datagrams cross the cable to the bots' NIC.
+[Unit]
+Description=Garrison wire: the server in a container on enp6s0 (10.77.0.1:7400)
+After=garrison-wire-irqs.service
+
+[Container]
+ContainerName=garrison-wire-server
+Image=docker.io/library/ubuntu:24.04
+Network=garrison-wire-server.network
+AddCapability=NET_ADMIN
+SecurityLabelDisable=true
+ShmSize=2g
+Ulimit=nofile=1048576:1048576
+Volume=/nix:/nix:ro
+Volume=/opt/garrison:/opt/garrison:ro
+Volume=/mnt/fire/3-interactor/mmo-server-challenge:/mnt/fire/3-interactor/mmo-server-challenge
+Environment=ADDR=10.77.0.1/24 PORT=7400 HOTSPOT_SEED=42
+PodmanArgs=--cpuset-cpus=0-3,8-11
+Exec=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/tools/wire/in-server.sh
+
+[Service]
+Restart=no

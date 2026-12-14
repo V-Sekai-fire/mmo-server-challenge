@@ -1,0 +1,7 @@
+# Tick level 1's wire: a macvlan on enp2s0f0u2u1, so the bots container owns an address on a physical NIC in its own network
+# namespace (no host firewall in its path). No IPAM: the container script sets its address on 10.77.0.0/24.
+[Network]
+NetworkName=garrison-wire-bots
+Driver=macvlan
+Options=parent=enp2s0f0u2u1
+IPAMDriver=none

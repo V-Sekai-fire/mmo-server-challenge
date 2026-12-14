@@ -1,0 +1,9 @@
+# Tick level 1's wire: the NICs' interrupts pinned (tools/wire/irqs.sh), irqbalance stopped until this unit stops.
+[Unit]
+Description=Garrison wire: the bots' NIC interrupts on the bots' CPUs, the server's on the server's
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/tools/wire/irqs.sh up
+ExecStop=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/tools/wire/irqs.sh down
