@@ -6,7 +6,9 @@
 set -euo pipefail
 BOTS_NIC=${BOTS_NIC:-enp2s0f0u2u1} SERVER_NIC=${SERVER_NIC:-enp6s0} BOT_CPUS=${BOT_CPUS:-4-7,12-15} SERVER_CPUS=${SERVER_CPUS:-0-3,8-11}
 pin() { # NIC CPUS: every MSI vector of the NIC's PCI device (a USB NIC: its controller's)
-	local pci i; pci=$(readlink -f "/sys/class/net/$1/device" | grep -oE '0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]' | tail -1)
+	local pci i
+	[ -e "/sys/class/net/$1/device" ] || { echo "$1: no such NIC here (still in another namespace?), interrupts left as they are"; return 0; }
+	pci=$(readlink -f "/sys/class/net/$1/device" | grep -oE '0000:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]' | tail -1 || true)
 	[ -n "$pci" ] || { echo "$1: no PCI device, interrupts left as they are"; return 0; }
 	for i in $(ls "/sys/bus/pci/devices/$pci/msi_irqs"); do
 		if [ -e "/proc/irq/$i" ]; then echo "$2" >"/proc/irq/$i/smp_affinity_list"; fi
