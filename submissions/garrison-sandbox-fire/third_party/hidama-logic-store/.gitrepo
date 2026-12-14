@@ -1,0 +1,12 @@
+; DO NOT EDIT (unless you know what you are doing)
+;
+; This subdirectory is a git "subrepo", and this file is maintained by the
+; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
+;
+[subrepo]
+	remote = https://github.com/V-Sekai-fire/hidama-logic-store
+	branch = main
+	commit = 90f771b5d17c6837b87844ce4c70ca1068c3eef6
+	parent = f1a64a727ed15c9eb5ec773121c5c303466aea2a
+	method = merge
+	cmdver = 0.4.9
