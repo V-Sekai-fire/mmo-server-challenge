@@ -10,4 +10,4 @@ require TrustLean from git
 
 @[default_target]
 lean_lib «GarrisonMorton» where
-  roots := #[`GarrisonMorton, `GarrisonScan]
+  roots := #[`GarrisonMorton, `GarrisonScan, `GarrisonBits]
