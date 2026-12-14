@@ -53,7 +53,7 @@ serve-stop)
 bot)
 	L=$2 H=$3 S=$4 M=$5 N=${6:-0}
 	B=(/harness/target/release/tide-bot --host "[$H]" --port 7000 --seed "$S" --transport udp --terrain /entry/terrain.txt)
-	[ "$M" = ramp ] && A=(--mode ramp --start 1000 --step 1000 --step-secs 60 --window 45) || A=(--mode hold --count "$N" --secs 300)
+	[ "$M" = ramp ] && A=(--mode ramp --start 1000 --step 1000 --step-secs 60 --window 45 --max 9500) # just past our current design's 9,000 / 9,500 edge || A=(--mode hold --count "$N" --secs 300)
 	[ -n "${7:-}" ] && B=(taskset -c "$7" "${B[@]}")
 	setsid bash -c 'ulimit -n 1000000; "$@" >/tmp/bot-'"$L"'.log 2>&1; echo $? >/tmp/bot-'"$L"'.rc' _ "${B[@]}" "${A[@]}" </dev/null >/dev/null 2>&1 &
 	log "bot $L started" ;;

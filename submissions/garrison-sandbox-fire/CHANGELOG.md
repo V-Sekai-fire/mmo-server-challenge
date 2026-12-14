@@ -7,6 +7,13 @@ written here before the run; each level has a planted lane that must fail, so
 a pass means the check can tell. A level with variance runs 8 seeds; regret is
 `1[s >= 1] - s/8`.
 
+## The ramp's gate: just under impossible for the design we have (2026-12-13)
+
+The ramp (CI `conformance.yml`, `tools/fly/box.sh`) now stops at 9,500 and passes at `PAR` 9,000, just under our
+current design's edge (9,000 passes, 9,500 is marginal between runs; docs/challenge-inventory.md), not the old 6,000
+or an aspirational 22,000. A ramp that holds 9,000 is as much as this design does, so the gate catches any
+regression at the capacity we actually have; the goal of 22,000 waits on the layer by processes (step 10).
+
 ## Step 10a: the world from FDB costs a tick's latency (2026-12-13)
 
 The layer by processes (step 10) needs each process to read the rest of the world from FDB each tick. `--world-from-fdb`

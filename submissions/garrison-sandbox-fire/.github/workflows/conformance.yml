@@ -63,11 +63,11 @@ on:
         description: ramp players added a step
         default: "2000"
       max:
-        description: ramp stops after this many players
-        default: "40000"
+        description: ramp stops after this many players (just past our current design's edge: 9,000 passes, 9,500 is marginal)
+        default: "9500"
       par:
-        description: the ramp passes at this many players or more (the last winning entry's ramp on this runner)
-        default: "6000"
+        description: the ramp passes at this many players or more; just under impossible for the design we have (9,000 passes, 9,500 is the edge)
+        default: "9000"
 
 concurrency:
   # One run per pull request: a new push cancels that PR's older run. Pushes
@@ -121,8 +121,8 @@ jobs:
         run: sudo bash entry/setup.sh
       - name: run.sh and the ramp
         env:
-          RAMP_ARGS: --start ${{ inputs.start || '2000' }} --step ${{ inputs.step || '2000' }} --max ${{ inputs.max || '40000' }}
-          PAR: ${{ inputs.par || '6000' }}
+          RAMP_ARGS: --start ${{ inputs.start || '2000' }} --step ${{ inputs.step || '2000' }} --max ${{ inputs.max || '9500' }}
+          PAR: ${{ inputs.par || '9000' }}
           PROFILE: ${{ inputs.profile }}
         run: bash entry/tools/ci/check.sh "$GITHUB_WORKSPACE/entry" 42 ramp
       - if: always()
