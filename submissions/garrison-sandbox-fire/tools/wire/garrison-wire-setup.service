@@ -1,17 +1,13 @@
 # The server's side of tick level 1's wire, as the box: setup.sh's sysctls (128 MB socket caps, NIC budgets; global,
-# so they reach the containers). The wire is a direct cable from enp6s0 to the bots' USB NIC (a home router blocked
-# a device past about 2,000 concurrent flows, 2026-12-13). A macvlan's parent cannot reach its children, so the
-# desk gets its own macvlan on enp6s0, wire0 at 10.77.0.3, for the web bridge to reach the server container.
-# Root: install and start once a boot.
+# so they reach the containers). The containers' own namespaces keep the desk's firewall out of the wire's path.
+# The desk's second USB NIC (enp2s0f0u2u2) gets 10.77.0.3 on the wire's subnet, so the host's web bridge reaches
+# the server container (a macvlan's parent cannot). Root: install and start once a boot.
 [Unit]
-Description=Garrison wire: the box's socket and NIC sysctls (setup.sh), and the desk on the cable (wire0, 10.77.0.3)
+Description=Garrison wire: the box's socket and NIC sysctls (setup.sh), and the desk on the wire's subnet
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/bash /mnt/fire/3-interactor/mmo-server-challenge/submissions/garrison-sandbox-fire/setup.sh
-ExecStart=-/usr/sbin/ip addr del 10.77.0.3/24 dev enp2s0f0u2u2
-ExecStart=-/usr/sbin/ip link add wire0 link enp6s0 type macvlan mode bridge
-ExecStart=/usr/sbin/ip addr replace 10.77.0.3/24 dev wire0
-ExecStart=/usr/sbin/ip link set wire0 up
-ExecStop=-/usr/sbin/ip link del wire0
+ExecStart=-/usr/sbin/ip addr add 10.77.0.3/24 dev enp2s0f0u2u2
+ExecStop=-/usr/sbin/ip addr del 10.77.0.3/24 dev enp2s0f0u2u2
